@@ -26,7 +26,7 @@ The product principle is: **"One fault. One ticket per customer and category. No
 ### In scope
 
 - A terminal-runnable backend with deterministic tools, a LangGraph StateGraph, Gemini-based triage and specialist agents, and PostgreSQL persistence.
-- A Chainlit browser interface with synthetic phone-number identification, progressive streaming, and a custom premium dark theme.
+- A FastAPI + React/Vite browser interface with synthetic phone-number identification, server-side session cookies, progressive SSE streaming, and a custom premium dark theme. (User override, 2026-12-15: the original Chainlit UI was replaced by FastAPI `src/sukoon/api.py` + React `frontend/`; all backend, security, and approval requirements are preserved.)
 - A Python repository layer over Neon PostgreSQL with schema, seed, counts, and verification scripts.
 - Automated tests and terminal demonstrations for critical business behavior.
 
@@ -35,9 +35,8 @@ The product principle is: **"One fault. One ticket per customer and category. No
 - Real payment processing, refunds through banks/wallets, or invoice mutation.
 - Real technician dispatch or field-visit booking; only visit-window messaging is produced.
 - Real customer data, real CNIC/phone/email data, or production authentication (OTP/SSO).
-- An approval-button UI in Chainlit; credit approval is a terminal workflow for this MVP.
-- Additional services (admin dashboard, mobile apps, REST API, React frontend).
-- Vertex AI, OpenAI models, or any non-Gemini LLM provider.
+- An approval-button UI in the web frontend; credit approval is a terminal/staff workflow for this MVP, and the web UI only displays a pending-approval notice.
+- Chainlit (removed by user override), Vertex AI, OpenAI models, or any non-Gemini LLM provider.
 - General-purpose assistant capabilities (homework, essays, cricket scores, jokes, coding help, news, etc.).
 
 ## 3. Glossary
@@ -202,14 +201,14 @@ If context loading fails, the prompt states that account context is temporarily 
 
 ### FR-009 — Persistent conversation memory
 
-- The top-level graph uses `PostgresSaver` in synchronous terminal use and `AsyncPostgresSaver` in Chainlit.
+- The top-level graph uses `PostgresSaver` in synchronous terminal use and `AsyncPostgresSaver` in the FastAPI app lifespan (originally Chainlit).
 - The checkpointer uses the direct `DATABASE_URL`; `setup()` runs once before graph execution.
 - The checkpointer connection/lifecycle stays open for the running application and is closed explicitly at shutdown.
-- Thread IDs are unique per authenticated customer conversation. In Chainlit they combine authenticated `customer_id` and Chainlit session ID; no two customers can share a thread ID.
+- Thread IDs are unique per authenticated customer conversation. In the web app they combine authenticated `customer_id` and the server-side session ID (`web:{customer_id}:{session_id}`); no two customers or sessions can share a thread ID.
 - After a ticket is opened, restarting the application and asking for the previous ticket number with the same thread ID must recover the prior conversation/ticket number from checkpoint state.
 - Checkpoint tables must be visible in Neon.
 
-**Acceptance:** terminal demo and automated test verify a checkpoint exists and a post-restart invocation recalls the ticket number; Chainlit test verifies distinct thread IDs and no cross-customer context.
+**Acceptance:** terminal demo and automated test verify a checkpoint exists and a post-restart invocation recalls the ticket number; API/persistence tests verify distinct thread IDs and no cross-customer context.
 
 ### FR-010 — Off-topic guardrail
 
@@ -303,21 +302,22 @@ All node responses are appended as AI messages; customer sees a coherent final a
 
 **Acceptance:** a test with event/timing instrumentation (or deterministic fake repository and state assertions) proves both checks execute for one turn, fault sees both current-turn facts, and stale facts are ignored.
 
-### FR-017 — Chainlit interface and authentication
+### FR-017 — FastAPI + React interface and authentication *(override: originally Chainlit)*
 
-- Built with Chainlit only (no additional web framework or React app).
-- On a new chat, before conversation starts:
-  1. Ask for the customer's registered phone number.
+- Implemented with a minimal FastAPI backend (`src/sukoon/api.py`) and a custom React + Vite single-page app (`frontend/`); Chainlit was removed by user decision on 2026-12-15.
+- On login (`POST /api/auth/login`):
+  1. Accept the customer's registered phone number only; extra fields such as `customer_id` are rejected with HTTP 422.
   2. Normalize and look up the phone in plain Python (repository function). No Gemini call.
-  3. On match, store `customer_id`, customer display name, and a thread ID derived from both customer ID and Chainlit session ID in server-side session state.
-  4. On unknown/invalid number, reply with a fixed polite refusal and allow retry; make no model call.
-- Every message invokes the graph with `DeskContext(customer_id=..., channel="chainlit")` and the session's thread ID.
-- The Chainlit app uses `AsyncPostgresSaver`, calls `setup()` once at startup, and closes resources on shutdown.
-- Responses stream progressively through LangGraph's supported async streaming interface; user sees text as it arrives. Internal tool calls, graph updates, and raw state data are not displayed as assistant text.
+  3. On match, store `customer_id`, customer display name, plan, area, and a thread ID derived from customer ID and a server-generated session ID (`web:{customer_id}:{session_id}`) in a server-side session map; the browser receives only an opaque HttpOnly `sukoon_session` cookie.
+  4. On unknown/invalid number, return a fixed polite refusal (HTTP 401) and allow retry; make no model call.
+- Every message invokes the graph with `DeskContext(customer_id=..., channel="web")` and the server-held thread ID.
+- The FastAPI lifespan uses `AsyncPostgresSaver` (production), calls `setup()` once at startup, and closes resources on shutdown; tests inject fakes and `InMemorySaver`.
+- `POST /api/chat` streams Server-Sent Events (`phase`, `token`, `pending_approval`, `error`, `done`) progressively; internal tool calls, graph updates, and raw state data never appear as customer-facing text.
+- A pending credit approval pauses the web thread: the UI shows a fixed pending-approval notice, further `/api/chat` turns return that notice without invoking the graph, and `/api/chat/new` starts a fresh thread.
 - Phone login is a classroom demonstration, not production authentication; README states real deployment requires verified authentication such as OTP.
-- Documented test approach proves known login, unknown rejection, cross-customer isolation, thread separation, and progressive streaming.
+- Automated API tests cover known login, unknown rejection, cross-customer isolation, thread separation, forged-field rejection, SSE filtering/ordering, pending approval, and logout.
 
-**Acceptance:** automated app tests cover auth decisions, thread IDs, context propagation, and streamed chunk ordering; manual/browser verification requires a real Gemini key and is reported truthfully if blocked.
+**Acceptance:** automated API tests cover auth decisions, thread IDs, context propagation, and streamed chunk ordering; live browser verification requires real credentials and a browser session and is reported truthfully as not performed/blocked when unavailable.
 
 ### FR-018 — LangSmith observability
 
@@ -327,24 +327,24 @@ All node responses are appended as AI messages; customer sees a coherent final a
 
 **Acceptance:** configuration test verifies tracing env mapping; a real trace URL is recorded only if a valid key exists, otherwise `BLOCKED BY EXTERNAL CREDENTIAL`.
 
-### FR-019 — Premium dark Chainlit frontend
+### FR-019 — Premium dark React frontend *(override: originally Chainlit)*
 
-Implemented only after terminal backend verification (or after documenting credential-blocked terminal verification).
+Implemented with React + Vite and hand-written CSS (`frontend/src/`), following the required frontend design skill session; Chainlit was removed by user decision.
 
-- Apple-inspired iPhone interface with a premium near-black theme.
-- Background about `#050506`; main surfaces about `#101114`; elevated surfaces subtly lighter; hairline low-contrast borders; soft-white primary text; muted grey secondary text.
+- Apple-inspired premium near-black interface.
+- Background `#050506`; main surfaces `#0d0d0f`/`#101114`; elevated surfaces subtly lighter (`#141416`/`#1c1c20`); hairline low-contrast borders; soft-white primary text (`#f5f5f7`); muted grey secondary text (`#a1a1a6`/`#86868b`).
 - Apple-style system font stack with fallbacks; no bundled proprietary fonts.
-- Custom Chainlit theme file at `public/theme.json` and custom CSS registered through currently supported Chainlit configuration. Minimal/zero custom JavaScript unless required.
-- Branded welcome/header for Sukoon Fiber, clean chat layout, distinguishable user/assistant messages, refined composer, subtle typing/loading indicator, polished presentation for ticket/outage/pending-approval messages, responsive mobile and desktop layouts.
-- Subtle entrance/hover/focus/loading/card transitions; `prefers-reduced-motion: reduce` disables non-essential motion.
+- Fully custom CSS design tokens, components, and responsive layout — no Chainlit theme files.
+- Branded split login and chat workspace: product story, verified phone form, one-tap synthetic demo accounts, account sidebar, welcome quick topics, distinguishable user/assistant bubbles, refined auto-growing composer, typing/phase indicator, amber pending-approval card, error banners, responsive mobile/desktop layouts.
+- Subtle entrance/hover/focus/loading transitions; `prefers-reduced-motion: reduce` disables non-essential motion.
 - No heavy gradients, random floating objects, 3D effects, glowing gimmicks, generic AI imagery, or motion that interferes with chat.
 - Backend behavior is not altered for cosmetics.
 
-**Acceptance:** CSS/theme tests assert tokens, reduced-motion rule, mobile media query, and Chainlit config registration; visual browser check is performed if the app launches, otherwise reported as not browser-verified.
+**Acceptance:** production build succeeds and the built SPA is served by FastAPI (verified with injected fakes); CSS rules include tokens, reduced-motion and responsive breakpoints. Visual browser inspection is reported as not performed unless a browser session was actually run.
 
 ### FR-020 — Documentation and architecture output
 
-- `README.md` covers overview, business problem, stack, architecture diagram, installation, Neon setup, Gemini setup, env vars, schema, agent architecture, LangGraph routing, tools/runtime context, deduplication, human approval, PII, persistence, Chainlit frontend, terminal tests, launch instructions, and known limitations.
+- `README.md` covers overview, business problem, stack, architecture diagram, installation, Neon setup, Gemini setup, env vars, schema, agent architecture, LangGraph routing, tools/runtime context, deduplication, human approval, PII, persistence, React/FastAPI frontend, terminal tests, launch instructions, verification status, and known limitations.
 - `tasks.md` mirrors real progress.
 - A script prints the Mermaid diagram of the compiled graph.
 - Provider docs/model identifier are verified against current official sources before implementation.

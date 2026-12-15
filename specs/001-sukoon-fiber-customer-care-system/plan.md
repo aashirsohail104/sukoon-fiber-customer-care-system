@@ -4,13 +4,25 @@
 **Companion documents:** `.specify/memory/constitution.md`, `spec.md`, `tasks.md`  
 **Goal:** a small, explicit, testable LangChain + LangGraph application whose facts and money always live in PostgreSQL.
 
+> **Implementation override (user decision, 2026-12-15):** Chainlit was removed and replaced by a minimal **FastAPI** backend (`src/sukoon/api.py`, `src/sukoon/chat.py`, serving SSE + the built SPA) and a custom **React + Vite** frontend (`frontend/`). Sections below that mention Chainlit, `app.py`, `public/theme.json`, `public/styles.css`, `chainlit_app.py`, or `public/` are the historical design and are superseded by this override. The actual layout is:
+>
+> ```text
+> src/sukoon/api.py          # FastAPI app factory, cookie sessions, SSE chat, SPA serving
+> src/sukoon/chat.py         # streaming filter + phase/token/pending_approval/error/done SSE events
+> src/sukoon/fakes.py        # FakeChatModel, FakeRepository, FixedClock for deterministic tests
+> frontend/                  # React 19 + Vite 8 app (index.html, vite.config.js, src/*, dist/ after build)
+> tests/                     # 12 focused test modules (85 offline tests + 3 credential-gated integration tests)
+> ```
+>
+> Identity is server-side via `web:{customer_id}:{session_id}` threads and an HttpOnly `sukoon_session` cookie. The browser sends only `{ "phone" }` on login and `{ "message" }` on chat; forged `customer_id` fields are rejected with 422. The web UI never approves credits: a paused interrupt produces a pending-approval notice and the web session refuses further graph turns until `/api/chat/new` starts a fresh thread. Credit approval remains terminal/staff-only.
+
 ## 1. Architecture at a Glance
 
 ```mermaid
 flowchart LR
     subgraph Client["Customer surfaces"]
         CLI["Terminal demo<br/>phone lookup + HITL review"]
-        WEB["Chainlit app<br/>phone lookup + streaming"]
+        WEB["FastAPI API + React/Vite SPA<br/>cookie session + SSE"]
     end
 
     subgraph App["Application layer"]
@@ -63,7 +75,7 @@ flowchart LR
 | Prompts | Explain role, facts, policy, and available tools | Contain secrets or invent account data |
 | LangGraph | Routing, state, persistence, parallel checks, guardrail entry | Put SQL in nodes directly |
 | Gemini | Understand text, classify intent, choose tools, phrase replies | Authorize access, set prices/fees, issue money |
-| Chainlit | Authentication UX, session/thread ownership, streaming presentation, branding | Query SQL or trust a client-supplied customer ID |
+| FastAPI + React SPA *(override; originally Chainlit)* | Phone lookup endpoint, opaque HttpOnly session cookie, server-held session/thread ownership, SSE streaming filter, SPA static serving, React presentation/branding | Query SQL directly or trust a client-supplied customer ID |
 
 ## 2. Technology Choices
 
@@ -74,8 +86,8 @@ flowchart LR
 | Orchestration | `langchain` v1 `create_agent`, middleware; `langgraph` `StateGraph` | Version-locked after inspecting compatible installed APIs. |
 | Models/schemas | Pydantic v2 | `DeskContext`, `DeskReply`, `TriageDecision`, repository records. |
 | Database driver | `psycopg` v3 (`psycopg[binary]`, `dict_row`) | Parameterized queries; direct Neon URL; TLS parameters preserved. |
-| Checkpointing | `langgraph-checkpoint-postgres` (`PostgresSaver`, `AsyncPostgresSaver`) | Synchronous saver for terminal/tests; async saver for Chainlit; `setup()` once. |
-| Browser UI | Chainlit | Theme JSON + registered custom CSS; no extra web framework. |
+| Checkpointing | `langgraph-checkpoint-postgres` (`PostgresSaver`, `AsyncPostgresSaver`) | Synchronous saver for terminal/tests; async saver in the FastAPI lifespan (originally Chainlit); `setup()` once. |
+| Browser UI | FastAPI + React 19 + Vite 8, custom CSS *(override; originally Chainlit)* | `frontend/dist` built by Vite and served by FastAPI; no UI framework or CSS library. |
 | Observability | LangSmith | Enabled only with valid key + tracing flag. |
 | Testing | `pytest`, `pytest-asyncio` | Fake model/repository/clock for deterministic tests; real-service tests gated by env. |
 
@@ -86,62 +98,23 @@ Dependency versions will be resolved with `uv` from current package indexes, the
 ```text
 .
 ├── .env.example                 # names + safe placeholders only
-├── .gitignore                   # .env, .venv, caches, Chainlit local files
-├── .opencode/agents/
-│   ├── sukoon-builder.md        # primary orchestrator
-│   └── sukoon-reviewer.md       # read-only subagent
+├── .gitignore                   # .env, .venv, caches, node_modules, frontend/dist
+├── .opencode/agents/            # sukoon-builder.md, sukoon-reviewer.md
 ├── .specify/memory/constitution.md
 ├── specs/001-sukoon-fiber-customer-care-system/{spec,plan,tasks}.md
 ├── pyproject.toml / uv.lock
-├── app.py                       # `chainlit run app.py` entrypoint
-├── public/
-│   ├── theme.json
-│   ├── styles.css
-│   └── logo.svg / favicon.svg
-├── src/sukoon/
-│   ├── __init__.py
-│   ├── config.py                # Settings (SecretStr), env loading, tracing config
-│   ├── clock.py                 # Clock protocol, SystemClock, Asia/Karachi helpers
-│   ├── db.py                    # connection context manager, transaction helper
-│   ├── models.py                # Pydantic records + DeskContext/DeskReply/TriageDecision
-│   ├── repository.py            # all SQL; ownership checks; atomic writes
-│   ├── prompts.py               # dynamic desk prompt, role rules, visit window
-│   ├── guardrails.py            # deterministic off-topic, PII mask/regex, safe messages
-│   ├── middleware.py            # PII, model-call limit, tool-error, before_agent guard
-│   ├── tools.py                 # ToolRuntime tools: check_outage, get_ticket_status, open_ticket, issue_credit
-│   ├── agents.py                # triage model call, specialist factories/subgraph
-│   ├── graph.py                 # StateGraph, DeskState, routing, parallel checks
-│   ├── checkpointer.py          # PostgresSaver / AsyncPostgresSaver lifecycle
-│   ├── demo.py                  # terminal conversation + approve/reject workflow
-│   └── chainlit_app.py          # Chainlit callbacks, auth, streaming, UI events
-├── scripts/
-│   ├── check_db.py
-│   ├── init_db.py               # applies schema.sql then seed.sql
-│   ├── counts.py                # prints five table counts
-│   ├── graph_mermaid.py         # prints compiled graph Mermaid
-│   ├── verify_integrations.py   # real DB + Gemini smoke test (reports BLOCKED honestly)
-│   └── demo_credit.py           # scripted/terminal-approved credit demo helper
-├── sql/
-│   ├── schema.sql
-│   └── seed.sql
-├── tests/
-│   ├── conftest.py
-│   ├── test_config.py
-│   ├── test_database.py
-│   ├── test_repository.py
-│   ├── test_tools.py
-│   ├── test_prompts.py
-│   ├── test_guardrails.py
-│   ├── test_pii.py
-│   ├── test_graph_routes.py
-│   ├── test_agent_fault.py
-│   ├── test_credits_hitl.py
-│   ├── test_persistence.py
-│   ├── test_chainlit_app.py
-│   ├── test_frontend_assets.py
-│   └── test_external_integrations.py
+├── src/sukoon/                  # actual modules: config, clock, models, db, repository,
+│                                # guardrails, auth, prompts, middleware, tools, agents,
+│                                # graph, checkpointer, demo, fakes, chat, api
+├── frontend/                    # actual UI: package.json, vite.config.js, index.html,
+│                                # public/favicon.svg, src/{main,App,LoginView,ChatView,icons,api,styles}, dist/ (built)
+├── scripts/                     # check_db, init_db, counts, graph_mermaid, verify_integrations, demo_credit
+├── sql/schema.sql, sql/seed.sql
+├── tests/                       # conftest + 12 test modules (see actual names in tests/)
 └── README.md
 ```
+
+*Historical Chainlit layout (superseded): `app.py`, `public/theme.json`, `public/styles.css`, `public/logo.svg`, `src/sukoon/chainlit_app.py`, `tests/test_chainlit_app.py` — none of these exist in the delivered tree.*
 
 The exact file list may be simplified during implementation, but the layer boundaries remain.
 
@@ -544,7 +517,17 @@ sequenceDiagram
 
 Logging uses Python `logging` with a helper that logs only event names, tool/node names, error classes, and non-sensitive IDs (no raw message text, summary, email, CNIC, phone, DB URL, key).
 
-## 14. Chainlit Frontend Architecture
+## 14. Chainlit Frontend Architecture *(HISTORICAL — SUPERSEDED)*
+
+> **Superseded by user override (2026-12-15).** The delivered browser stack is FastAPI + React/Vite and does **not** use Chainlit, `app.py`, `public/theme.json`, `public/styles.css`, or `chainlit_app.py`. Actual design:
+>
+> - `src/sukoon/api.py`: `create_app(repository=None, model=None, checkpointer=None, frontend_dist=None)`; FastAPI lifespan loads settings and opens `AsyncPostgresSaver` once in production, or uses injected fakes + `InMemorySaver` in tests. Endpoints: `GET /api/health`, `POST /api/auth/login`, `GET /api/auth/session`, `POST /api/auth/logout`, `POST /api/chat/new`, `POST /api/chat` (SSE). Sessions live in a process-local `SessionStore` keyed by an opaque `secrets.token_urlsafe(32)` cookie (`sukoon_session`, HttpOnly, SameSite=Lax). `SessionStore.reset` issues a new session ID/thread ID for new conversations. When `frontend/dist` exists it mounts `/assets` and falls back to `index.html` for SPA paths while returning 404 for unknown `/api/*` paths.
+> - `src/sukoon/chat.py`: `stream_chat_turn(graph, message, thread_id=..., context=...)` merges graph `messages` + `updates` streams through `ChatStreamFilter`, emits `phase` events (`understanding`, `checking_service`, `writing_reply`), forwards only customer-safe assistant text as `token` events, detects `__interrupt__` to emit `pending_approval` + `done.pending_approval=true`, and maps internal errors through `customer_safe_text` to fixed safe messages. `ChatStreamFilter` discards text from AI messages that also carry tool calls and suppresses token duplication.
+> - `frontend/`: React 19 + Vite 8 SPA; `src/api.js` performs same-origin fetch with SSE parsing; `LoginView.jsx` (phone form + 3 synthetic demo accounts), `ChatView.jsx` (sidebar account card, streaming chat, pending-approval card, composer), `App.jsx` (session boot, health polling, expiration handling), `styles.css` (near-black tokens, responsive breakpoints, reduced-motion support). Vite dev server proxies `/api` to `127.0.0.1:8000`; `npm run build` emits `frontend/dist`.
+> - Pending approval on the web: after `pending_approval`, the browser session flag is set and subsequent `/api/chat` calls return the fixed notice without invoking the graph; no web approval UI exists. Approval is demonstrated in the terminal (`sukoon.demo` / `scripts/demo_credit.py`).
+> - Verification: `pytest -q` → 85 passed, 3 skipped (external credentials); `npm run build` succeeds; an injected-fakes `TestClient` probe confirmed built SPA serving, login cookie, SSE fault turn creating ticket 1005, reset, and logout. Live Neon/Gemini/LangSmith and real-browser visual checks remain credential-/session-blocked.
+
+The remainder of this section is retained as the original Chainlit design record only.
 
 ### 14.1 Backend callbacks (verify against installed Chainlit API)
 
