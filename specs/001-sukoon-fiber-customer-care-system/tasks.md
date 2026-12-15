@@ -132,7 +132,8 @@ _Last synchronized: 2026-12-15 evening (after live local verification with Postg
 - [x] **T027 — Verify end-to-end API + frontend behavior** (FR-017, FR-019)
   - **Live PASS (local PostgreSQL 16.2 + real Gemini `gemini-3.1-flash-lite`):** `http://127.0.0.1:8000` served `/api/health`, `/` (React SPA index), `/assets/*.js`, `/assets/*.css`, `/favicon.svg`; unknown phone → 401 with safe refusal; forged `customer_id` login field → 422; customer 2 live chat → ticket #1005 + outage ETA (counts 8/2/5/7/0); customer 1 live chat → reuse #1001 (counts unchanged), deterministic status shortcut mentioning #1001, exact off-topic refusal; customer 7 credit request → `pending_approval` with 0 credits and paused follow-up; `/api/chat/new` reset; logout → 401.
   - **Offline injection probe PASS:** SSE fault turn, session reset/logout, token/done equality, no internal/tool strings in the stream.
-  - **NOT PERFORMED:** manual real-browser visual/responsive check (no browser session launched); CSS responsive/reduced-motion rules exist and were inspected statically.
+  - **TinyFish MCP browser-driven E2E PASS (2026-12-15):** installed `tinyfish` MCP with `opencode mcp add tinyfish --global --url https://agent.tinyfish.ai/mcp` (`opencode mcp list` → `✓ tinyfish connected`); verified `search`/`fetch_content`/`get_wallet`. Because TinyFish runs its browser remotely and cannot reach `127.0.0.1`, a temporary localtunnel HTTPS URL served the local app; tunnel was closed after tests and DB re-seeded to 8/2/4/6/0. Remote Chromium verified: login heading "Fiber support, without the friction." + "Service online" pill; unknown phone `0300-9999999` → exact server refusal alert; customer 1 (`0300-0000101`) → Ayesha Khan, Sukoon Home 25, Gulshan-e-Iqbal, status reply listing tickets #1006/#1001, "Tell me a joke" → exact fixed off-topic refusal; customer 2 (`0300-0000102`) → Bilal Ahmed, "My internet is down." → assistant reply opened **ticket #1009** with active outage ETA + technician note (DB: ticket 1009 customer 2 `no_internet` `outage_id=1`; access log shows `/api/chat` 200); customer 7 (`0300-0000107`) → Maryam Siddiqui, credit request → "Staff approval required" card + "Waiting for staff approval" bar, composer disabled, no claim of credit issued, DB credits 0.
+  - **NOT PERFORMED:** human visual/responsive design review (no manual review of layout breakpoints; flows were exercised by a remote browser).
 
 ## Phase 5 — Documentation and Final Review
 
@@ -147,6 +148,7 @@ _Last synchronized: 2026-12-15 evening (after live local verification with Postg
 
 - [x] **T030 — Final validation and structured status report** (NFR-008, FR-020)
   - Latest validation with live credentials: `pytest -q` → **88 passed, 0 skipped**; `scripts/verify_integrations.py` → database PASS (local PostgreSQL 16.2, exact index, counts 8/2/4/6/0, checkpoint tables present), gemini PASS (`gemini-3.1-flash-lite`), langsmith `[BLOCKED]`; `scripts/demo_credit.py` → exit 0; `scripts/graph_mermaid.py` → exit 0 (35 lines); live SPA + API probe → PASS; live HITL credit probe against PostgreSQL → PASS (`LIVE_CREDIT_HITL=True`); DB restored to 8/2/4/6/0.
+  - TinyFish MCP browser verification: server installed and listed as connected; remote-browser flows passed for login/health pill/unknown-phone error, customer 1 status + off-topic refusal, customer 2 live fault → ticket #1009 (DB-confirmed, outage-linked, access log `/api/chat` 200), customer 7 credit → pending-approval card + disabled composer + credits 0. Temporary localtunnel URL closed afterwards; DB re-seeded to 8/2/4/6/0; local server left running on `127.0.0.1:8000`.
   - Earlier credential-free validation: `85 passed, 3 skipped`; `python -m sukoon.demo` → exit 1 with safe config error naming only missing variables; `npm run build` → success.
   - Secret handling: API key migrated from stray `.venv/.ENV` into gitignored project-root `.env` and stray copy deleted; no secret literals in tracked files.
   - Git: commits `4dc844c` (backend + API + frontend + tests + scripts + SQL), `2a65f65` (docs sync), `ad71940` (reviewer sign-off), plus a final local-verification commit for `scripts/local_db.py`, Windows selector loop factory, and updated docs.
@@ -157,9 +159,9 @@ _Last synchronized: 2026-12-15 evening (after live local verification with Postg
 |---|---|---|
 | T010 (Neon cloud only) | Neon `DATABASE_URL` | No Neon URL was supplied; live verification ran against local embedded PostgreSQL 16.2 (`scripts/local_db.py`, `pgserver` dev-only). Replace `DATABASE_URL` in `.env` with the Neon direct URL and rerun `check_db.py` / `init_db.py` / `counts.py`. |
 | FR-018 live trace | `LANGSMITH_API_KEY` | `LANGSMITH_API_KEY` is empty and `LANGSMITH_TRACING=false`; `scripts/verify_integrations.py` reports `[BLOCKED] langsmith`. |
-| T027 visual browser check | Browser session | Not performed; SPA serving and live flows were verified over HTTP, but no real browser session was launched. |
+| T027 human visual review | Person + browser | Browser-driven E2E passed via TinyFish MCP (remote Chromium over a temporary localtunnel URL, closed after tests), but layout/responsive design was not manually reviewed. |
 
-Previously blocked items T009, T021, T022, T023, T024 external tests, and T027 backend/API/frontend live checks are now **PASS** against local PostgreSQL 16.2 + live Gemini `gemini-3.1-flash-lite`; `pytest -q` → **88 passed, 0 skipped**.
+Previously blocked items T009, T021, T022, T023, T024 external tests, and T027 backend/API/frontend live + browser-driven checks are now **PASS** against local PostgreSQL 16.2 + live Gemini `gemini-3.1-flash-lite`; `pytest -q` → **88 passed, 0 skipped**.
 
 ## Review Follow-ups (non-blocking medium notes from `sukoon-reviewer`)
 
