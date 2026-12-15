@@ -8,12 +8,12 @@
 
 | Status | Count |
 |---|---:|
-| Pending / In progress | 2 |
-| Completed | 22 |
+| Pending / In progress | 0 |
+| Completed | 24 |
 | Blocked | 6 |
 | Total | 30 |
 
-_Last synchronized: 2026-12-15 (after implementation, tests, frontend build, docs sync)._
+_Last synchronized: 2026-12-15 (after implementation, tests, frontend build, docs sync, and read-only reviewer sign-off). Review medium notes are recorded below as non-blocking follow-ups._
 
 ## Phase 0 — Inspection, Agents, Specification Gate
 
@@ -135,14 +135,19 @@ _Last synchronized: 2026-12-15 (after implementation, tests, frontend build, doc
 
 ## Phase 5 — Documentation and Final Review
 
-- [ ] **T028 — Write README and keep tasks synchronized** (FR-020)
+- [x] **T028 — Write README and keep tasks synchronized** (FR-020)
   - README rewritten with overview, architecture, setup, API, frontend, verification status table, known limitations; spec/plan/tasks synced with override.
+  - Evidence: commit `2a65f65`; `uv run pytest -q` re-verified the documented test command.
 
-- [ ] **T029 — Run Sukoon Reviewer subagent, fix critical/high findings** (FR-021, NFR-008)
-  - In progress: read-only `sukoon-reviewer` subagent launched on backend API/graph/tools and frontend.
+- [x] **T029 — Run Sukoon Reviewer subagent, fix critical/high findings** (FR-021, NFR-008)
+  - Read-only `sukoon-reviewer` subagent reviewed backend API/graph/tools/middleware/repository and the React frontend.
+  - Result: **no critical or high findings**. Static checks passed for session-only identity, tool schema exclusion of `customer_id`/`approved_by`, parameterized SQL + ownership predicates, partial-index conflict target, single-transaction ticket/event write, HITL pause before credit execution with no web approve/resume path, ownership/cap/server approver re-validation, PII masking before the graph, SSE event allow-list, SPA path confinement, safe errors, and no secrets in source.
+  - Three non-blocking medium notes recorded under "Review Follow-ups" below.
 
-- [ ] **T030 — Final validation and structured status report** (NFR-008, FR-020)
-  - Pending final secret scan, git status/log check, and consolidated report.
+- [x] **T030 — Final validation and structured status report** (NFR-008, FR-020)
+  - Final checks run: `uv run pytest -q` → `85 passed, 3 skipped`; `scripts/demo_credit.py` → exit 0; `scripts/graph_mermaid.py` → exit 0 (35 lines); `scripts/verify_integrations.py` → exit 0 with 3 `[BLOCKED]` lines; `python -m sukoon.demo` → exit 1 with safe config error naming only missing variables; `npm run build` → success; built-SPA FastAPI probe → PASS.
+  - Secret scan: only placeholder/synthetic URLs in `.env.example` and tests; `.env` absent; no credential literals in tracked files.
+  - Git: commits `4dc844c` (backend + API + frontend + tests + scripts + SQL) and `2a65f65` (docs sync), following `54243b0` (agents) and `a1e77eb` (specs).
 
 ## Blocked Items
 
@@ -152,3 +157,9 @@ _Last synchronized: 2026-12-15 (after implementation, tests, frontend build, doc
 | T017–T023 (live model), T027 (live E2E) | `GEMINI_API_KEY`, `MODEL` | external Gemini test skips with `BLOCKED BY EXTERNAL CREDENTIAL: GEMINI_API_KEY is not configured`; `scripts/verify_integrations.py` reports `[BLOCKED] gemini` |
 | FR-018 live trace | `LANGSMITH_API_KEY` | `scripts/verify_integrations.py` reports `[BLOCKED] langsmith` |
 | T027 visual browser check | Browser session + running live backend | Not performed; no browser was launched |
+
+## Review Follow-ups (non-blocking medium notes from `sukoon-reviewer`)
+
+1. **`SessionStore` expiry/eviction (`src/sukoon/api.py`):** server-side sessions have no expiry timestamp or eviction and are process-local; the 12-hour cookie `max-age` is client-side only. A captured token would remain valid until logout/restart, and multiple workers would not share sessions. Recommended: store an expiry on `WebSession`, reject/evict expired entries in `get()`/`create()`.
+2. **Pending-approval flag on aborted streams (`src/sukoon/api.py`):** `live.pending_approval` is set only when the SSE generator receives the `pending_approval` event; if the browser disconnects while the graph pauses, the flag can stay false until another attempt. Recommended: also set the flag from `done.pending_approval` and/or inspect `graph.aget_state(...).interrupts` before streaming.
+3. **New-chat waiting on in-flight stream (`src/sukoon/api.py`):** `new_chat` awaits `session.lock`, so starting a new conversation while a long turn streams can wait for that turn. Recommended: bound the wait or swap thread state without blocking on the turn.
