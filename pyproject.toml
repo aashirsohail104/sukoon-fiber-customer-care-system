@@ -24,6 +24,7 @@ sukoon-demo = "sukoon.demo:main"
 dev = [
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
+    "pgserver>=0.1.4",
 ]
 
 [build-system]

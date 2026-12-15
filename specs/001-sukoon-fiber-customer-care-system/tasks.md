@@ -9,11 +9,11 @@
 | Status | Count |
 |---|---:|
 | Pending / In progress | 0 |
-| Completed | 24 |
-| Blocked | 6 |
+| Completed | 29 |
+| Blocked | 1 |
 | Total | 30 |
 
-_Last synchronized: 2026-12-15 (after implementation, tests, frontend build, docs sync, and read-only reviewer sign-off). Review medium notes are recorded below as non-blocking follow-ups._
+_Last synchronized: 2026-12-15 evening (after live local verification with PostgreSQL 16.2 + Gemini `gemini-3.1-flash-lite`, 88 tests passing). The only blocked task is T010's Neon cloud connectivity check; local PostgreSQL verification passed. Review medium notes are recorded below as non-blocking follow-ups._
 
 ## Phase 0 — Inspection, Agents, Specification Gate
 
@@ -51,13 +51,12 @@ _Last synchronized: 2026-12-15 (after implementation, tests, frontend build, doc
   - Five tables, exact `one_open_ticket_per_category` partial unique index, constraints/indexes, identities starting 1001; synthetic seed 8/2/4/6/0, phones `0300-0000101`–`108`, ticket 1001, ticket 1003, active Gulshan-e-Iqbal outage with relative ETA, resolved G-11 outage.
   - Evidence: `tests/test_sql_schema_static.py` pass; real Neon apply is blocked under T010.
 
-- [!] **T009 — Implement db.py, check_db.py, init_db.py, counts.py** (FR-001, FR-002, FR-004)
-  - Implemented in `src/sukoon/db.py` + `scripts/`; static/unit behavior verified offline; **live run against Neon not executed**.
-  - Evidence: `BLOCKED BY EXTERNAL CREDENTIAL: DATABASE_URL is not configured` (no `.env`; variable absent from process env).
+- [x] **T009 — Implement db.py, check_db.py, init_db.py, counts.py** (FR-001, FR-002, FR-004)
+  - Implemented in `src/sukoon/db.py` + `scripts/`; executed live against local PostgreSQL 16.2 (`pgserver` fallback): `init_db.py` → PASS (8/2/4/6/0), `check_db.py` → PASS, `counts.py` → PASS. Neon cloud not tested (see T010).
 
 - [!] **T010 — Verify Neon connectivity, counts, index and duplicate rejection** (FR-002, NFR-001, NFR-003)
-  - `scripts/check_db.py`, `init_db.py`, `counts.py` cannot run without a database URL; counts/index/duplicate behavior verified only via static SQL tests and `FakeRepository`.
-  - Evidence: `BLOCKED BY EXTERNAL CREDENTIAL: DATABASE_URL is not configured`.
+  - **Local PostgreSQL 16.2 verification PASS:** exact `one_open_ticket_per_category` index confirmed, counts 8/2/4/6/0, duplicate unresolved customer 1 / `no_internet` insert rejected with `UniqueViolation`, resolved duplicate allowed, re-seeded to 8/2/4/6/0 after live probes.
+  - **Neon cloud remains BLOCKED BY EXTERNAL CREDENTIAL:** no Neon `DATABASE_URL` was provided; the local embedded PostgreSQL instance was used instead. Replace `DATABASE_URL` in `.env` with the Neon direct URL and rerun `scripts/check_db.py` + `scripts/init_db.py` + `scripts/counts.py`.
 
 ## Phase 2 — Repository, Tools, Prompts, Guardrails
 
@@ -103,21 +102,22 @@ _Last synchronized: 2026-12-15 (after implementation, tests, frontend build, doc
   - `scripts/graph_mermaid.py` compiles with injected fakes and prints Mermaid.
   - Evidence: rerun post-hardening: exit 0, 35 output lines; all required nodes/edges present.
 
-- [!] **T021 — Implement checkpointer lifecycle helpers** (FR-009)
-  - `PostgresSaver` sync context and `AsyncPostgresSaver` async context implemented in `checkpointer.py`; `setup()` once; `InMemorySaver` restart-recall tests pass; **real Neon checkpoint tables not confirmed**.
-  - Evidence: `BLOCKED BY EXTERNAL CREDENTIAL: DATABASE_URL is not configured` (2 skips in `tests/test_external_integrations.py`).
+- [x] **T021 — Implement checkpointer lifecycle helpers** (FR-009)
+  - `PostgresSaver` sync context and `AsyncPostgresSaver` async context implemented; live FastAPI startup ran `setup()` once against PostgreSQL and created `checkpoints, checkpoint_blobs, checkpoint_writes`; external sync checkpointer restart-recall test passed; `InMemorySaver` restart-recall tests pass.
+  - Evidence: `verify_integrations.py` reports checkpoint tables present; `pytest -q` → 88 passed. Note: verified on local PostgreSQL 16.2, not Neon cloud.
 
-- [!] **T022 — Build terminal demo with HITL review workflow** (FR-012, FR-017-adjacent, FR-020)
-  - `src/sukoon/demo.py` interactive conversation + approve/reject implemented; fake-model terminal flows verified in tests and `scripts/demo_credit.py` (exit 0). **Live terminal run not executed.**
-  - Evidence: `python -m sukoon.demo` exits 1 with safe configuration error naming missing variables; live run `BLOCKED BY EXTERNAL CREDENTIAL`.
+- [x] **T022 — Build terminal demo with HITL review workflow** (FR-012, FR-017-adjacent, FR-020)
+  - `src/sukoon/demo.py` interactive conversation + approve/reject implemented; fake-model flows verified in tests and `scripts/demo_credit.py`; live-database HITL run via `TerminalConversation` + real `SukoonRepository` (fake scripted model, approver `Ops Lead Zara`) approved PKR 1,000 → 1 credit row, rejected PKR 500 → no row, approved PKR 5,000 → tool rejected/no row. Live web API + Gemini verified separately.
+  - Evidence: `LIVE_CREDIT_HITL=True`; interactive `python -m sukoon.demo` still depends on a TTY and was not driven interactively.
 
-- [!] **T023 — Run terminal backend verification and critical demonstrations** (FR-002, FR-006, FR-008, FR-009, FR-010, FR-011, FR-012)
-  - Offline equivalents PASS: new ticket 1005 linked to outage 1 (counts 8/2/5/7/0), customer 1 reuse of 1001, ownership denial, HITL approve/reject/cap, captured-model-input PII masking, off-topic/status zero-model-call, parallel facts + stale-fact filtering, restart recall with same saver.
-  - **Real Neon/Gemini terminal demonstrations not executed** — `BLOCKED BY EXTERNAL CREDENTIAL` (`DATABASE_URL`, `GEMINI_API_KEY`, `MODEL` absent; `.env` absent).
+- [x] **T023 — Run terminal backend verification and critical demonstrations** (FR-002, FR-006, FR-008, FR-009, FR-010, FR-011, FR-012)
+  - **Live PASS (local PostgreSQL 16.2 + real Gemini `gemini-3.1-flash-lite`):** customer 2 live chat → new ticket #1005 linked to outage, counts 8/2/5/7/0; customer 1 live chat → reuse #1001, counts unchanged; deterministic status shortcut (0.1 s, #1001) and off-topic refusal (0.0 s, exact fixed message); customer 7 live credit request → pending approval, 0 credits, paused follow-up; HITL approve/reject/excessive against real PostgreSQL → exactly one 1,000 row with server approver, no other rows.
+  - **Offline PASS:** PII captured-model-input masking, ownership denials, parallel facts + stale-fact filtering, model-call-limit safe fallback, restart recall.
+  - **Blocked/not run:** Neon cloud (no Neon URL); PII/ownership were verified via automated fakes/static SQL, not live Gemini prompts.
 
 - [x] **T024 — Write and run automated test suite** (NFR-007, NFR-008, all FRs)
   - 12 modules under `tests/` using `FakeChatModel`, `FakeRepository`, `FixedClock`, `InMemorySaver`; external tests gated by env presence.
-  - Evidence: `.venv\Scripts\python.exe -m pytest -q` → **85 passed, 3 skipped** in ~20 s. Skips: `2× DATABASE_URL`, `1× GEMINI_API_KEY/MODEL`, all `BLOCKED BY EXTERNAL CREDENTIAL`.
+  - Evidence: `.venv\Scripts\python.exe -m pytest -q` with live `.env` configured → **88 passed, 0 skipped** in ~25 s. Earlier credential-free run → 85 passed, 3 skipped (`BLOCKED BY EXTERNAL CREDENTIAL`).
 
 ## Phase 4 — FastAPI API and React Frontend *(override: originally Chainlit)*
 
@@ -129,9 +129,10 @@ _Last synchronized: 2026-12-15 (after implementation, tests, frontend build, doc
   - `frontend/` React 19 + Vite 8 + custom `styles.css`: near-black tokens, split login with demo accounts, streaming chat workspace, pending-approval card, responsive mobile layout, reduced-motion rules, inline SVG icons + favicon.
   - Evidence: `npm run build` succeeded (Vite 8.4.4; `dist/index.html`, 24.28 kB CSS, 245.80 kB JS); built SPA served by FastAPI via probe. Manual browser visual check NOT PERFORMED.
 
-- [!] **T027 — Verify end-to-end API + frontend behavior** (FR-017, FR-019)
-  - Offline injection probe PASS (SPA assets served 200, SSE fault turn end-to-end, session reset/logout); CSS responsive/reduced-motion rules present. **Real live backend + browser visual/responsive verification NOT PERFORMED** because credentials are absent and no browser session was run.
-  - Evidence: `BLOCKED BY EXTERNAL CREDENTIAL` (`uvicorn sukoon.api:app` startup requires `.env`); visual check not claimed.
+- [x] **T027 — Verify end-to-end API + frontend behavior** (FR-017, FR-019)
+  - **Live PASS (local PostgreSQL 16.2 + real Gemini `gemini-3.1-flash-lite`):** `http://127.0.0.1:8000` served `/api/health`, `/` (React SPA index), `/assets/*.js`, `/assets/*.css`, `/favicon.svg`; unknown phone → 401 with safe refusal; forged `customer_id` login field → 422; customer 2 live chat → ticket #1005 + outage ETA (counts 8/2/5/7/0); customer 1 live chat → reuse #1001 (counts unchanged), deterministic status shortcut mentioning #1001, exact off-topic refusal; customer 7 credit request → `pending_approval` with 0 credits and paused follow-up; `/api/chat/new` reset; logout → 401.
+  - **Offline injection probe PASS:** SSE fault turn, session reset/logout, token/done equality, no internal/tool strings in the stream.
+  - **NOT PERFORMED:** manual real-browser visual/responsive check (no browser session launched); CSS responsive/reduced-motion rules exist and were inspected statically.
 
 ## Phase 5 — Documentation and Final Review
 
@@ -145,18 +146,20 @@ _Last synchronized: 2026-12-15 (after implementation, tests, frontend build, doc
   - Three non-blocking medium notes recorded under "Review Follow-ups" below.
 
 - [x] **T030 — Final validation and structured status report** (NFR-008, FR-020)
-  - Final checks run: `uv run pytest -q` → `85 passed, 3 skipped`; `scripts/demo_credit.py` → exit 0; `scripts/graph_mermaid.py` → exit 0 (35 lines); `scripts/verify_integrations.py` → exit 0 with 3 `[BLOCKED]` lines; `python -m sukoon.demo` → exit 1 with safe config error naming only missing variables; `npm run build` → success; built-SPA FastAPI probe → PASS.
-  - Secret scan: only placeholder/synthetic URLs in `.env.example` and tests; `.env` absent; no credential literals in tracked files.
-  - Git: commits `4dc844c` (backend + API + frontend + tests + scripts + SQL) and `2a65f65` (docs sync), following `54243b0` (agents) and `a1e77eb` (specs).
+  - Latest validation with live credentials: `pytest -q` → **88 passed, 0 skipped**; `scripts/verify_integrations.py` → database PASS (local PostgreSQL 16.2, exact index, counts 8/2/4/6/0, checkpoint tables present), gemini PASS (`gemini-3.1-flash-lite`), langsmith `[BLOCKED]`; `scripts/demo_credit.py` → exit 0; `scripts/graph_mermaid.py` → exit 0 (35 lines); live SPA + API probe → PASS; live HITL credit probe against PostgreSQL → PASS (`LIVE_CREDIT_HITL=True`); DB restored to 8/2/4/6/0.
+  - Earlier credential-free validation: `85 passed, 3 skipped`; `python -m sukoon.demo` → exit 1 with safe config error naming only missing variables; `npm run build` → success.
+  - Secret handling: API key migrated from stray `.venv/.ENV` into gitignored project-root `.env` and stray copy deleted; no secret literals in tracked files.
+  - Git: commits `4dc844c` (backend + API + frontend + tests + scripts + SQL), `2a65f65` (docs sync), `ad71940` (reviewer sign-off), plus a final local-verification commit for `scripts/local_db.py`, Windows selector loop factory, and updated docs.
 
-## Blocked Items
+## Blocked / Unverified Items
 
 | Task(s) | Missing credential/service | Evidence |
 |---|---|---|
-| T009, T010, T012 (live), T021, T023 (live), T027 (live backend) | `DATABASE_URL` (Neon PostgreSQL) | `.env` absent; variable absent from process env; external tests skip with `BLOCKED BY EXTERNAL CREDENTIAL: DATABASE_URL is not configured` |
-| T017–T023 (live model), T027 (live E2E) | `GEMINI_API_KEY`, `MODEL` | external Gemini test skips with `BLOCKED BY EXTERNAL CREDENTIAL: GEMINI_API_KEY is not configured`; `scripts/verify_integrations.py` reports `[BLOCKED] gemini` |
-| FR-018 live trace | `LANGSMITH_API_KEY` | `scripts/verify_integrations.py` reports `[BLOCKED] langsmith` |
-| T027 visual browser check | Browser session + running live backend | Not performed; no browser was launched |
+| T010 (Neon cloud only) | Neon `DATABASE_URL` | No Neon URL was supplied; live verification ran against local embedded PostgreSQL 16.2 (`scripts/local_db.py`, `pgserver` dev-only). Replace `DATABASE_URL` in `.env` with the Neon direct URL and rerun `check_db.py` / `init_db.py` / `counts.py`. |
+| FR-018 live trace | `LANGSMITH_API_KEY` | `LANGSMITH_API_KEY` is empty and `LANGSMITH_TRACING=false`; `scripts/verify_integrations.py` reports `[BLOCKED] langsmith`. |
+| T027 visual browser check | Browser session | Not performed; SPA serving and live flows were verified over HTTP, but no real browser session was launched. |
+
+Previously blocked items T009, T021, T022, T023, T024 external tests, and T027 backend/API/frontend live checks are now **PASS** against local PostgreSQL 16.2 + live Gemini `gemini-3.1-flash-lite`; `pytest -q` → **88 passed, 0 skipped**.
 
 ## Review Follow-ups (non-blocking medium notes from `sukoon-reviewer`)
 

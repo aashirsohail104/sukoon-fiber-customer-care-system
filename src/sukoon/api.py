@@ -49,6 +49,20 @@ from .repository import SukoonRepository
 
 logger = logging.getLogger(__name__)
 
+
+def selector_loop_factory() -> asyncio.AbstractEventLoop:
+    """Event loop factory compatible with psycopg's async driver.
+
+    On Windows uvicorn's default ``auto`` loop is a ``ProactorEventLoop``,
+    which psycopg refuses to use for async connections. Pass this factory to
+    uvicorn so the async checkpointer works on Windows as well as Linux/macOS:
+
+        uvicorn sukoon.api:app --loop sukoon.api:selector_loop_factory
+    """
+
+    return asyncio.SelectorEventLoop()
+
+
 COOKIE_NAME = "sukoon_session"
 COOKIE_MAX_AGE_SECONDS = 60 * 60 *12
 MAX_MESSAGE_LENGTH = 4000

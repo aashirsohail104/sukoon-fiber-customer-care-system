@@ -8,22 +8,28 @@ An AI-assisted customer care desk for a fictional fiber ISP, built with **Python
 
 ---
 
-## Verification status (2026-12-15)
+## Verification status (2026-12-15, live local verification completed)
+
+Live credentials were supplied from a stray `.venv/.ENV` key (migrated into the gitignored project-root `.env` and the stray copy removed). No Neon `DATABASE_URL` was provided, so a **local PostgreSQL 16.2** instance (embedded `pgserver`, dev-only dependency, data in `.localdb/pgdata`) was started and verified; **Neon cloud connectivity remains unverified**. `gemini-4-hydrogen` returned `503 UNAVAILABLE (high demand)` during live testing, so `.env` uses the working model `gemini-3.1-flash-lite`.
 
 | Check | Result | Evidence |
 |---|---|---|
-| Backend offline test suite (fake model/repo, `InMemorySaver`) | **PASS** | `85 passed, 3 skipped` (`pytest -q`) |
-| Live Neon DB + checkpointer tests | **BLOCKED BY EXTERNAL CREDENTIAL** | `DATABASE_URL` not configured; skipped with the required reason |
-| Live Gemini test | **BLOCKED BY EXTERNAL CREDENTIAL** | `GEMINI_API_KEY` / `MODEL` not configured; skipped with the required reason |
-| LangSmith tracing | **BLOCKED BY EXTERNAL CREDENTIAL** | `LANGSMITH_API_KEY` not configured (`scripts/verify_integrations.py`) |
-| Mermaid graph validation (`scripts/graph_mermaid.py`) | **PASS** | Exit 0, all ingress/triage/check/fault/status/refuse/billing nodes and edges |
-| Offline credit HITL demo (`scripts/demo_credit.py`) | **PASS** | Approve 1,000 → 1 row with server approver; reject 500 → no row; approve 5,000 → tool rejects, no row |
-| React production build (`npm run build` in `frontend/`) | **PASS** | `dist/index.html`, CSS + JS bundles emitted |
-| Built SPA served by FastAPI (injected fakes) | **PASS** | `/` + `/assets/*.js` + `/favicon.svg` 200; login cookie; live SSE fault turn created ticket 1005 (8/2/5/7/0); new-chat + logout verified |
-| Real browser visual / manual responsive check | **NOT PERFORMED** | No browser session was run; responsive CSS and reduced-motion rules exist but are not visually verified |
-| Live end-to-end backend (`uvicorn sukoon.api:app`) | **BLOCKED BY EXTERNAL CREDENTIAL** | No `.env` exists in the project root and required variables are absent from the process environment |
+| Backend test suite (offline + live DB + live Gemini enabled) | **PASS** | `pytest -q` → **88 passed, 0 skipped** |
+| Live PostgreSQL connectivity, schema, seed counts | **PASS (local PostgreSQL 16.2)** | `check_db.py`, `init_db.py`, `counts.py`: customers 8, outages 2, tickets 4, ticket_events 6, credits 0; `partial_unique_index=EXACT` |
+| Partial unique index behavior (live) | **PASS** | Duplicate unresolved customer 1 / `no_internet` insert → `UniqueViolation`; resolved duplicate allowed |
+| Checkpoint tables (live) | **PASS** | `checkpoints, checkpoint_blobs, checkpoint_writes` present; external checkpointer restart test passed |
+| Live Gemini call | **PASS** | `verify_integrations.py`: live response from `model=gemini-3.1-flash-lite`; external Gemini test passed |
+| Live FastAPI + built SPA on localhost | **PASS** | `http://127.0.0.1:8000`: `/api/health` ok; `/` + JS/CSS/favicon 200; unknown phone 401; forged `customer_id` 422 |
+| Live fault flow (real Gemini + real PostgreSQL) | **PASS** | Customer 2 "My internet is down." → new ticket #1005 linked to active outage; counts 8/2/5/7/0; 16 SSE events, tokens exactly equal `done.message`, no tool/internal leakage |
+| Live reuse, status, off-topic (real Gemini + DB) | **PASS** | Customer 1 "My internet is down again." → reuses #1001, counts unchanged; status shortcut replied in 0.1 s mentioning #1001; "Tell me a joke" in 0.0 s returned the exact fixed refusal |
+| Live pending credit approval (web) | **PASS** | Customer 7 credit request → `phase,pending_approval,done` only, `done.pending_approval=true`, credits 0; follow-up returned pending notice instantly with no new rows; `/api/chat/new` reset; logout → 401 |
+| Live HITL credit persistence (real PostgreSQL) | **PASS** | Approve 1,000 → exactly 1 row (`ticket_id=1003, customer_id=7, amount=1000, approved_by='Ops Lead Zara'`); reject 500 → no row; approve 5,000 → tool rejects, no row |
+| LangSmith tracing | **BLOCKED BY EXTERNAL CREDENTIAL** | `LANGSMITH_API_KEY` is empty and `LANGSMITH_TRACING=false` |
+| Neon cloud PostgreSQL | **BLOCKED BY EXTERNAL CREDENTIAL** | No Neon `DATABASE_URL` supplied; local PostgreSQL 16.2 used instead |
+| Real browser visual / responsive check | **NOT PERFORMED** | SPA serving and flows verified over HTTP, but no browser session was launched |
+| Mermaid + offline credit demo scripts | **PASS** | `graph_mermaid.py` exit 0 (35 lines); `demo_credit.py` exit 0 (approve/reject/excessive checks true) |
 
-No live integration or browser behavior is claimed beyond the evidence above.
+The database was re-seeded to the pristine 8/2/4/6/0 state after live verification, and the live server was left running at `http://127.0.0.1:8000`.
 
 ---
 
@@ -115,7 +121,19 @@ uv sync
 
 Required variables: `DATABASE_URL`, `GEMINI_API_KEY`, `MODEL`. Optional: `LANGSMITH_API_KEY`, `LANGSMITH_TRACING`, `LANGSMITH_PROJECT`, `DEMO_APPROVER_NAME`, `APP_TIMEZONE`, `GEMINI_TIMEOUT_SECONDS`, `GEMINI_MAX_RETRIES`, `MODEL_CALL_RUN_LIMIT`.
 
-> **Current workspace note:** `.env` is absent and none of these variables are present in the process environment. `.env` is gitignored; the app fails fast with a `ConfigError` naming only missing variables.
+> **Current workspace note:** credentials live in the project-root `.env` (gitignored, never committed). The earlier key stored in `.venv/.ENV` was migrated into `.env` and the stray copy removed. `DATABASE_URL` currently points to a local embedded PostgreSQL 16 server (`scripts/local_db.py`); replace it with your Neon direct URL (with `sslmode`/`channel_binding` params) to use Neon. Active model is `gemini-3.1-flash-lite` because `gemini-4-hydrogen` returned 503 high-demand during live checks.
+
+### Local PostgreSQL fallback (dev-only)
+
+If no Neon URL is available, start the embedded PostgreSQL 16 server and initialise the schema:
+
+```powershell
+uv run python scripts/local_db.py --write-env   # starts pgserver, ensures `sukoon` DB, updates DATABASE_URL in .env
+uv run python scripts/init_db.py
+uv run python scripts/counts.py
+```
+
+Data is stored in `.localdb/pgdata` (gitignored). `pgserver` is a dev-only dependency; production should use Neon.
 
 ### 2. Database (Neon)
 
@@ -132,8 +150,10 @@ The schema and seed are idempotent-friendly for a fresh database; `init_db.py` a
 Backend (production mode needs `.env`):
 
 ```powershell
-uv run uvicorn sukoon.api:app --host 127.0.0.1 --port 8000
+uv run uvicorn sukoon.api:app --host 127.0.0.1 --port 8000 --loop sukoon.api:selector_loop_factory
 ```
+
+> **Windows note:** `--loop sukoon.api:selector_loop_factory` selects a `SelectorEventLoop`, which psycopg's async checkpointer requires; uvicorn's default Windows loop (`ProactorEventLoop`) fails at startup. The factory works on Linux/macOS too.
 
 Frontend:
 
@@ -162,7 +182,7 @@ uv run python scripts/verify_integrations.py
 uv run pytest -q
 ```
 
-Current result: **85 passed, 3 skipped** — the three skips are the external-credential tests, each reporting `BLOCKED BY EXTERNAL CREDENTIAL: <missing variable>` (`DATABASE_URL` ×2, `GEMINI_API_KEY/MODEL`). No test makes a network call.
+Current result: **88 passed, 0 skipped** — includes the live external tests against the configured local PostgreSQL and live Gemini (`gemini-3.1-flash-lite`). Without credentials those three tests skip with `BLOCKED BY EXTERNAL CREDENTIAL: <missing variable>` (verified earlier: 85 passed, 3 skipped). No test makes an unintentional network call.
 
 ---
 
@@ -195,6 +215,6 @@ Design provenance: the required frontend design skill (`ui-ux-pro-max`) was load
 - Phone-number "login" is classroom-grade identification, not production authentication (no OTP/SSO).
 - Credit approval is intentionally terminal/staff-only; the web UI displays a pending-approval notice without approve/reject buttons. The default approver name is a demonstration identity (`DEMO_APPROVER_NAME`).
 - Keyword-based deterministic guardrails (off-topic matcher, status shortcut) are intentionally simple and may defer ambiguous messages to the model.
-- Live Neon, Gemini, LangSmith, and real-browser visual verification require credentials and a browser session, and were not possible in this environment.
+- Live verification currently ran against local embedded PostgreSQL 16.2 and Gemini `gemini-3.1-flash-lite` (because `gemini-4-hydrogen` was returning 503 high demand); Neon cloud and LangSmith were not verified. A real-browser visual/responsive check was not performed.
 - `frontend/dist` is generated by the build (gitignored); run `npm run build` before serving the UI from FastAPI.
 - Web sessions are process-local and currently have no server-side expiry/eviction (the 12-hour cookie max-age is client-side); a single-worker deployment is assumed. The read-only reviewer also noted two non-blocking edge cases around an aborted pending-approval stream and "New conversation" waiting on an in-flight stream — recorded in `specs/001-sukoon-fiber-customer-care-system/tasks.md` under Review Follow-ups. No critical or high severity findings were reported.

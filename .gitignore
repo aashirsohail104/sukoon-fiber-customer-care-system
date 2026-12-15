@@ -13,6 +13,9 @@ __pycache__/
 build/
 dist/
 
+# Local development data (embedded PostgreSQL fallback)
+.localdb/
+
 # Virtual environments
 .venv/
 .venv*/**
