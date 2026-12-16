@@ -20,9 +20,44 @@ FIXED_REFUSAL = (
     "I can't help with that request. If you have an internet or billing issue, "
     "please tell me what's happening."
 )
+FIXED_REFUSAL_ROMAN_URDU = (
+    "Main sirf Sukoon Fiber service, complaints, tickets aur billing mein madad kar sakta hoon. "
+    "Is request mein madad nahi kar sakta. Agar internet ya billing ka masla hai to bataen."
+)
 SAFE_BUSY = "Our system is busy. Please try again in a minute."
 SAFE_TOOL_ERROR = SAFE_BUSY
 SAFE_MODEL_ERROR = SAFE_BUSY
+
+
+# Strong Roman Urdu markers (words that are not ordinary English service terms).
+# Used only to choose reply language; never used to weaken safety or DB rules.
+ROMAN_URDU_STRONG_REGEX = re.compile(
+    r"\b(?:"
+    r"mera|meri|mere|mujhe|mujhay|hamara|hamari|"
+    r"nahi|nahin|nai|hai|hain|tha|thi|hoon|hun|"
+    r"kya|kyaa|kaise|kaisay|kab|kahan|kyun|kyon|"
+    r"karo|karna|karen|kar|karain|batao|bataen|bata|"
+    r"shukriya|salam|assalam|assalamualaikum|"
+    r"chal|chala|raha|rahi|rahe|band|gaya|gayi|"
+    r"kitna|kitne|kitni|paisa|paise|mahina|mahine|"
+    r"jaldi|madad|theek|thik|acha|achha|lekin|magar|"
+    r"aaj|kal|shaam|sham|subah|dopahar|raat|"
+    r"bijli|barish|yaar|bhai|please\s+mera|mera\s+bill|"
+    r"internet\s+nahi|net\s+nahi|bill\s+nahi|ticket\s+nahi"
+    r")\b",
+    re.IGNORECASE,
+)
+
+
+def is_roman_urdu(text: str) -> bool:
+    """Return True when the message contains clear Roman Urdu markers."""
+
+    if not isinstance(text, str):
+        return False
+    cleaned = text.strip()
+    if not cleaned:
+        return False
+    return bool(ROMAN_URDU_STRONG_REGEX.search(cleaned))
 
 def customer_safe_text(text: str) -> str:
     """Replace internal middleware/limit diagnostics with the fixed safe message.
@@ -189,6 +224,28 @@ _STATUS_TOPIC_PHRASE_REGEX = re.compile(
     r"\b(?:billing|service|internet)\s+(?:complaints?|tickets?)\b",
     re.IGNORECASE,
 )
+
+
+EXPLICIT_TICKET_ID_REGEX = re.compile(
+    r"(?:\b(?:tickets?|complaints?)\s*#?\s*(\d{3,})\b)|(?:#\s*(\d{3,})\b)",
+    re.IGNORECASE,
+)
+
+
+def extract_explicit_ticket_id(text: str) -> int | None:
+    """Return an explicit ticket number named in a message, if any."""
+
+    if not isinstance(text, str):
+        return None
+    match = EXPLICIT_TICKET_ID_REGEX.search(text)
+    if not match:
+        return None
+    raw = match.group(1) or match.group(2)
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
 
 
 def is_clear_status_request(text: str) -> bool:

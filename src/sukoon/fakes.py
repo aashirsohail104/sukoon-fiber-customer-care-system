@@ -592,6 +592,61 @@ class FakeRepository:
                 approved_by=approved_by.strip(),
             )
 
+    def list_credits_for_customer(self, customer_id: int) -> list[Any]:
+        self._maybe_fail("list_credits_for_customer")
+        from .models import CreditRecord
+
+        with self._lock:
+            rows = [
+                row
+                for row in self._credits.values()
+                if int(row["customer_id"]) == customer_id
+            ]
+            rows.sort(key=lambda row: (row["created_at"], row["id"]), reverse=True)
+            return [CreditRecord.model_validate(row) for row in rows]
+
+    def count_area_tickets_since(self, area: str, since: datetime) -> int:
+        self._maybe_fail("count_area_tickets_since")
+        if not isinstance(area, str) or not area.strip():
+            raise RepositoryValidationError("area: invalid length")
+        with self._lock:
+            customer_ids = {
+                customer.id
+                for customer in self._customers.values()
+                if customer.area == area.strip()
+            }
+            return sum(
+                1
+                for ticket in self._tickets.values()
+                if ticket["customer_id"] in customer_ids and ticket["created_at"] >= since
+            )
+
+    def create_outage(
+        self,
+        area: str,
+        note: str,
+        *,
+        started_at: datetime,
+        eta: datetime | None = None,
+    ) -> Outage:
+        self._maybe_fail("create_outage")
+        if not isinstance(area, str) or not area.strip():
+            raise RepositoryValidationError("area: invalid length")
+        if not isinstance(note, str) or not note.strip():
+            raise RepositoryValidationError("note: must be 1-500 characters")
+        with self._lock:
+            outage_id = max(self._outages) + 1 if self._outages else 1
+            outage = Outage(
+                id=outage_id,
+                area=area.strip(),
+                started_at=started_at,
+                eta=eta,
+                status="active",
+                note=note.strip(),
+            )
+            self._outages[outage_id] = outage
+            return outage.model_copy(deep=True)
+
     def count_rows(self) -> dict[str, int]:
         self._maybe_fail("count_rows")
         with self._lock:

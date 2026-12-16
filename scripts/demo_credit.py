@@ -5,10 +5,10 @@ middleware, tool validation, and TerminalConversation code, but with the
 in-memory fake model/repository from ``sukoon.fakes``. It is an offline
 behavioral demonstration, not live Gemini/Neon verification.
 
-Flows (as customer 7, Maryam Siddiqui, monthly fee PKR 3,000, ticket 1003):
+Flows (as customer 7, Hamza Qureshi, monthly fee PKR 5,500, ticket 1003):
 1. PKR 1,000 credit approved -> one credit row, approved_by = Demo Staff Approver.
 2. PKR 500 credit rejected -> no new credit row; reply asks for further review.
-3. PKR 5,000 credit approved -> tool rejects it (exceeds monthly fee cap), no row.
+3. PKR 6,000 credit approved -> tool rejects it (exceeds monthly fee cap), no row.
 
 Usage: uv run python scripts/demo_credit.py
 """
@@ -32,7 +32,7 @@ from sukoon.graph import build_graph  # noqa: E402
 
 APPROVER = "Demo Staff Approver"
 CUSTOMER_7_PHONE = "0300-0000107"
-CUSTOMER_7_FEE = 3000
+CUSTOMER_7_FEE = 5500
 
 
 def run_demo(emit=print) -> bool:
@@ -48,8 +48,8 @@ def run_demo(emit=print) -> bool:
             ai_tool_call("issue_credit", {"ticket_id": 1003, "amount": 500}, call_id="credit_2"),
             "That credit request needs further review and was not approved. No credit was issued.",
             {"route": "billing", "reason": "excessive credit request"},
-            ai_tool_call("issue_credit", {"ticket_id": 1003, "amount": 5000}, call_id="credit_3"),
-            "That credit of PKR 5,000 exceeds the monthly fee cap, so it cannot be approved. "
+            ai_tool_call("issue_credit", {"ticket_id": 1003, "amount": 6000}, call_id="credit_3"),
+            "That credit of PKR 6,000 exceeds the monthly fee cap, so it cannot be approved. "
             "No credit was issued.",
         ]
     )
@@ -112,9 +112,9 @@ def run_demo(emit=print) -> bool:
     emit("")
 
     # Flow 3: operator approves an amount above the monthly fee cap -> tool still rejects.
-    emit("FLOW 3 — customer requests PKR 5,000 credit on ticket 1003; staff APPROVES")
+    emit("FLOW 3 — customer requests PKR 6,000 credit on ticket 1003; staff APPROVES")
     reply3 = conversation.ask(
-        "Please issue a credit of PKR 5,000 on ticket 1003.",
+        "Please issue a credit of PKR 6,000 on ticket 1003.",
         lambda pending: True,
         on_review=show_review,
     )

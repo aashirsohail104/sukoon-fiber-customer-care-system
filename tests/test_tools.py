@@ -21,12 +21,19 @@ from sukoon.tools import (
 
 def test_tool_schemas_expose_only_business_arguments(repository, clock):
     tools = {tool.name: tool for tool in build_tools(repository, "Ops Lead Zara", clock=clock)}
-    assert set(tools) == {"check_outage", "get_ticket_status", "open_ticket", "issue_credit"}
+    assert set(tools) == {
+        "check_outage",
+        "get_ticket_status",
+        "open_ticket",
+        "issue_credit",
+        "explain_bill",
+    }
     expected_fields = {
         "check_outage": {"area"},
         "get_ticket_status": {"ticket_id"},
         "open_ticket": {"category", "summary"},
         "issue_credit": {"ticket_id", "amount"},
+        "explain_bill": set(),
     }
     for name, expected in expected_fields.items():
         tool = tools[name]

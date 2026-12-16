@@ -23,6 +23,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +31,9 @@ from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from langchain_core.language_models.chat_models import BaseChatModel
+from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, field_validator
+from typing import Literal
 
 from . import __version__
 from .auth import UNKNOWN_PHONE_MESSAGE, authenticate_phone, greeting_for, make_thread_id
@@ -42,10 +45,21 @@ from .config import (
     configure_tracing,
     load_settings,
 )
+from .demo import final_ai_text
 from .graph import build_graph
-from .guardrails import SAFE_BUSY
+from .guardrails import SAFE_BUSY, SAFE_MODEL_ERROR
 from .models import Customer, DeskContext
 from .repository import SukoonRepository
+from .staff import (
+    STAFF_ALREADY_DECIDED_MESSAGE,
+    STAFF_AUTH_REQUIRED_MESSAGE,
+    STAFF_INVALID_CODE_MESSAGE,
+    STAFF_NOT_CONFIGURED_MESSAGE,
+    ApprovalStore,
+    StaffSessionStore,
+    StaffUser,
+    verify_staff_code,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -64,7 +78,9 @@ def selector_loop_factory() -> asyncio.AbstractEventLoop:
 
 
 COOKIE_NAME = "sukoon_session"
+STAFF_COOKIE_NAME = "sukoon_staff_session"
 COOKIE_MAX_AGE_SECONDS = 60 * 60 *12
+STAFF_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 8
 MAX_MESSAGE_LENGTH = 4000
 AUTH_REQUIRED_MESSAGE = "Please verify your registered phone number to start chatting."
 SESSION_ENDED_MESSAGE = "Your session has ended. Please verify your phone number again."
@@ -146,6 +162,13 @@ class SessionStore:
         self._sessions[token] = fresh
         return fresh
 
+    def clear_pending_for_thread(self, thread_id: str) -> None:
+        """Allow a paused web conversation to continue after a staff decision."""
+
+        for session in self._sessions.values():
+            if session.thread_id == thread_id:
+                session.pending_approval = False
+
 
 # ---------------------------------------------------------------------------
 # Request / response schemas
@@ -211,6 +234,57 @@ class HealthResponse(BaseModel):
     version: str = __version__
 
 
+class StaffLoginRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    access_code: str = Field(min_length=1, max_length=200)
+
+    @field_validator("access_code")
+    @classmethod
+    def _code_not_blank(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("access_code must not be blank")
+        return value.strip()
+
+
+class StaffPublic(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str
+
+
+class StaffLoginResponse(BaseModel):
+    authenticated: bool = True
+    staff: StaffPublic
+
+
+class StaffApprovalPublic(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    customer_name: str
+    tool_name: str
+    ticket_id: int | None = None
+    amount: int | None = None
+    description: str = ""
+    created_at: str
+    status: str
+    decided_by: str | None = None
+    decided_at: str | None = None
+    result_message: str | None = None
+
+
+class StaffApprovalsResponse(BaseModel):
+    pending: list[StaffApprovalPublic]
+    recent: list[StaffApprovalPublic] = []
+
+
+class StaffDecisionRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    decision: Literal["approve", "reject"]
+
+
 # ---------------------------------------------------------------------------
 # App factory
 # ---------------------------------------------------------------------------
@@ -221,6 +295,18 @@ def _set_session_cookie(response: Response, request: Request, token: str) -> Non
         key=COOKIE_NAME,
         value=token,
         max_age=COOKIE_MAX_AGE_SECONDS,
+        httponly=True,
+        samesite="lax",
+        secure=request.url.scheme == "https",
+        path="/",
+    )
+
+
+def _set_staff_cookie(response: Response, request: Request, token: str) -> None:
+    response.set_cookie(
+        key=STAFF_COOKIE_NAME,
+        value=token,
+        max_age=STAFF_COOKIE_MAX_AGE_SECONDS,
         httponly=True,
         samesite="lax",
         secure=request.url.scheme == "https",
@@ -241,6 +327,8 @@ def create_app(
     timezone_name: str | None = None,
     model_call_run_limit: int | None = None,
     frontend_dist: Path | None = None,
+    staff_access_code: str | None = None,
+    staff_approver_name: str | None = None,
 ) -> FastAPI:
     """Create the FastAPI app.
 
@@ -258,8 +346,17 @@ def create_app(
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         app.state.sessions = SessionStore()
+        app.state.staff_sessions = StaffSessionStore()
+        app.state.approvals = ApprovalStore()
+        app.state.approval_lock = asyncio.Lock()
         if injected_mode:
             app.state.repository = repository
+            app.state.staff_access_code = (
+                staff_access_code.strip() if staff_access_code and staff_access_code.strip() else None
+            )
+            app.state.staff_approver_name = (
+                staff_approver_name or approver_name or "Demo Staff Approver"
+            )
             app.state.graph = build_graph(
                 repository,
                 model,
@@ -282,6 +379,12 @@ def create_app(
             raise
         tracing = configure_tracing(settings)
         database_url = settings.database_url.get_secret_value()
+        app.state.staff_access_code = (
+            settings.staff_access_code.get_secret_value()
+            if settings.staff_access_code is not None
+            else None
+        )
+        app.state.staff_approver_name = settings.staff_approver_name
         app.state.repository = SukoonRepository.from_url(database_url)
         async with open_async_checkpointer(database_url) as saver:
             app.state.graph = build_graph(
@@ -318,6 +421,13 @@ def create_app(
         if session is None:
             raise HTTPException(status_code=401, detail=AUTH_REQUIRED_MESSAGE)
         return session
+
+    def require_staff(request: Request) -> StaffUser:
+        token = request.cookies.get(STAFF_COOKIE_NAME)
+        staff = request.app.state.staff_sessions.get(token) if token else None
+        if staff is None:
+            raise HTTPException(status_code=401, detail=STAFF_AUTH_REQUIRED_MESSAGE)
+        return staff
 
     # -- health -------------------------------------------------------------
 
@@ -398,14 +508,28 @@ def create_app(
                     yield _sse({"type": "done", "message": "", "pending_approval": True})
                     return
                 context = DeskContext(customer_id=live.customer_id, channel="web")
+                capture: dict[str, Any] = {}
                 async for event in stream_chat_turn(
                     graph,
                     payload.message,
                     thread_id=live.thread_id,
                     context=context,
+                    interrupt_capture=capture,
                 ):
                     if event.get("type") == "pending_approval":
                         live.pending_approval = True
+                    if event.get("type") == "done" and live.pending_approval:
+                        actions = request.app.state.approvals.register_from_interrupts(
+                            thread_id=live.thread_id,
+                            customer_id=live.customer_id,
+                            customer_name=live.customer_name,
+                            interrupts=capture.get("interrupts"),
+                        )
+                        if actions:
+                            logger.info(
+                                "credit_approval_pending approval_ids=%s",
+                                ",".join(item.id for item in actions),
+                            )
                     yield _sse(event)
 
         return StreamingResponse(
@@ -416,6 +540,118 @@ def create_app(
                 "X-Accel-Buffering": "no",
             },
         )
+
+    # -- staff approval console (separate authentication, Stretch A) --------
+
+    @app.post("/api/staff/login", response_model=StaffLoginResponse)
+    def staff_login(
+        payload: StaffLoginRequest,
+        request: Request,
+        response: Response,
+    ) -> StaffLoginResponse:
+        configured = request.app.state.staff_access_code
+        if not configured:
+            raise HTTPException(status_code=503, detail=STAFF_NOT_CONFIGURED_MESSAGE)
+        if not verify_staff_code(payload.access_code, configured):
+            logger.warning("staff_login_failed")
+            raise HTTPException(status_code=401, detail=STAFF_INVALID_CODE_MESSAGE)
+        request.app.state.staff_sessions.delete(request.cookies.get(STAFF_COOKIE_NAME))
+        staff = request.app.state.staff_sessions.login(request.app.state.staff_approver_name)
+        _set_staff_cookie(response, request, staff.token)
+        logger.info("staff_login_ok")
+        return StaffLoginResponse(staff=StaffPublic(name=staff.name))
+
+    @app.get("/api/staff/session", response_model=StaffLoginResponse)
+    def staff_session_info(staff: StaffUser = Depends(require_staff)) -> StaffLoginResponse:
+        return StaffLoginResponse(staff=StaffPublic(name=staff.name))
+
+    @app.post("/api/staff/logout")
+    def staff_logout(request: Request, response: Response) -> dict[str, bool]:
+        request.app.state.staff_sessions.delete(request.cookies.get(STAFF_COOKIE_NAME))
+        response.delete_cookie(key=STAFF_COOKIE_NAME, path="/")
+        return {"ok": True}
+
+    @app.get("/api/staff/approvals", response_model=StaffApprovalsResponse)
+    def staff_approvals(
+        request: Request,
+        staff: StaffUser = Depends(require_staff),
+    ) -> StaffApprovalsResponse:
+        store: ApprovalStore = request.app.state.approvals
+        return StaffApprovalsResponse(
+            pending=[StaffApprovalPublic(**item.public()) for item in store.list_pending()],
+            recent=[StaffApprovalPublic(**item.public()) for item in store.list_recent()],
+        )
+
+    @app.post(
+        "/api/staff/approvals/{approval_id}/decision",
+        response_model=StaffApprovalPublic,
+    )
+    async def staff_decide_approval(
+        approval_id: str,
+        payload: StaffDecisionRequest,
+        request: Request,
+        staff: StaffUser = Depends(require_staff),
+    ) -> StaffApprovalPublic:
+        store: ApprovalStore = request.app.state.approvals
+        async with request.app.state.approval_lock:
+            item = store.get(approval_id)
+            if item is None:
+                raise HTTPException(status_code=404, detail="Approval request not found.")
+            if item.status != "pending":
+                raise HTTPException(status_code=409, detail=STAFF_ALREADY_DECIDED_MESSAGE)
+            graph = request.app.state.graph
+            if payload.decision == "approve":
+                decisions = [{"type": "approve"}]
+            else:
+                decisions = [
+                    {
+                        "type": "reject",
+                        "message": "Staff declined this request; needs further review.",
+                    }
+                ]
+            # The approver identity is the authenticated staff member from the
+            # separate staff session, never model output or customer input.
+            context = DeskContext(
+                customer_id=item.customer_id,
+                channel="staff",
+                approver_name=staff.name,
+            )
+            result_message: str | None = None
+            try:
+                result = await graph.ainvoke(
+                    Command(resume={"decisions": decisions}),
+                    config={"configurable": {"thread_id": item.thread_id}},
+                    context=context,
+                )
+                result_message = final_ai_text(result or {}) or ""
+                still_pending = bool((result or {}).get("__interrupt__"))
+            except Exception as exc:  # noqa: BLE001 - safe boundary
+                logger.warning("staff_resume_failed error_type=%s", type(exc).__name__)
+                item.status = "error"
+                item.decided_by = staff.name
+                item.decided_at = datetime.now(timezone.utc).isoformat()
+                item.result_message = SAFE_BUSY
+                raise HTTPException(status_code=503, detail=SAFE_BUSY) from None
+            item.decided_by = staff.name
+            item.decided_at = datetime.now(timezone.utc).isoformat()
+            item.result_message = result_message
+            if still_pending:
+                # A new tool request appeared after resuming: keep it pending
+                # for a separate explicit staff decision.
+                item.status = "pending"
+                item.decided_by = None
+                item.decided_at = None
+                store.register_from_interrupts(
+                    thread_id=item.thread_id,
+                    customer_id=item.customer_id,
+                    customer_name=item.customer_name,
+                    interrupts=(result or {}).get("__interrupt__"),
+                )
+            else:
+                item.status = "approved" if payload.decision == "approve" else "rejected"
+                request.app.state.sessions.clear_pending_for_thread(item.thread_id)
+            logger.info("staff_decision recorded status=%s", item.status)
+            return StaffApprovalPublic(**item.public())
 
     @app.exception_handler(ConfigError)
     async def _config_error_handler(request: Request, exc: ConfigError) -> JSONResponse:

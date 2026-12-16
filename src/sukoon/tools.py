@@ -189,16 +189,58 @@ def issue_credit_impl(
     return "The credit request could not be approved. No credit was issued."
 
 
+def explain_bill_impl(
+    repository: SukoonRepository,
+    customer_id: int,
+    timezone_name: str = "Asia/Karachi",
+) -> str:
+    """Explain the bill strictly from the customer's plan and recorded credits.
+
+    No taxes, add-ons, or line items exist in the schema, so none are invented.
+    """
+    try:
+        customer = repository.get_customer(customer_id)
+        if customer is None:
+            return SAFE_BUSY
+        credits = repository.list_credits_for_customer(customer_id)
+    except Exception:  # noqa: BLE001 - safe tool boundary
+        return SAFE_BUSY
+    lines = [
+        f"Plan: {customer.plan}",
+        f"Monthly fee: PKR {customer.monthly_fee:,}",
+    ]
+    total_credits = 0
+    if credits:
+        for credit in credits:
+            total_credits += int(credit.amount)
+            at_text = format_datetime(credit.created_at, timezone_name) or "time unknown"
+            lines.append(
+                f"Credit #{credit.id} on ticket #{credit.ticket_id}: "
+                f"PKR {credit.amount:,} (approved by {credit.approved_by}, {at_text})"
+            )
+    else:
+        lines.append("Credits on record: none")
+    lines.append(f"Net bill after credits: PKR {customer.monthly_fee - total_credits:,}")
+    lines.append(
+        "No other charges, taxes, or add-ons are recorded in the billing system."
+    )
+    return "\n".join(lines)
+
+
 # ---------------------------------------------------------------------------
 # Tool factory
 # ---------------------------------------------------------------------------
 
 
-def _customer_id_from_runtime(runtime: ToolRuntime[DeskContext]) -> int:
+def _context_from_runtime(runtime: ToolRuntime[DeskContext]) -> DeskContext:
     context = getattr(runtime, "context", None)
     if not isinstance(context, DeskContext):
         raise ValueError("DeskContext is required")
-    return context.customer_id
+    return context
+
+
+def _customer_id_from_runtime(runtime: ToolRuntime[DeskContext]) -> int:
+    return _context_from_runtime(runtime).customer_id
 
 
 def build_tools(
@@ -272,14 +314,31 @@ def build_tools(
         """Propose a bill credit on a ticket (PKR amount). Requires human staff approval before execution."""
 
         def action() -> str:
+            context = _context_from_runtime(runtime)
+            # Trusted authenticated staff identity (from server session) wins
+            # over the configured demo approver fallback. Never model-supplied.
+            effective_approver = (context.approver_name or approver_name).strip()
             return issue_credit_impl(
                 repository,
-                _customer_id_from_runtime(runtime),
+                context.customer_id,
                 ticket_id,
                 amount,
-                approver_name,
+                effective_approver,
             )
 
         return _guard("issue_credit", action)
 
-    return [check_outage, get_ticket_status, open_ticket, issue_credit]
+    @tool
+    def explain_bill(runtime: ToolRuntime[DeskContext]) -> str:
+        """Read the customer's actual plan, monthly fee, and recorded credits; invents no line items."""
+
+        def action() -> str:
+            return explain_bill_impl(
+                repository,
+                _customer_id_from_runtime(runtime),
+                timezone_name,
+            )
+
+        return _guard("explain_bill", action)
+
+    return [check_outage, get_ticket_status, open_ticket, issue_credit, explain_bill]

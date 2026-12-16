@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any
 
 from langchain.agents.middleware import (
@@ -23,6 +24,7 @@ from .guardrails import (
     customer_safe_text,
     detect_cnic,
     is_obviously_off_topic,
+    is_roman_urdu,
 )
 from .models import DeskContext
 from .prompts import build_billing_prompt, build_customer_snapshot, current_turn_facts
@@ -173,6 +175,7 @@ class DynamicDeskPromptMiddleware(AgentMiddleware):
         self._clock = clock or SystemClock()
         self._timezone_name = timezone_name
 
+
     def _with_dynamic_prompt(self, request: ModelRequest) -> ModelRequest:
         context = getattr(getattr(request, "runtime", None), "context", None)
         if not isinstance(context, DeskContext):
@@ -186,7 +189,19 @@ class DynamicDeskPromptMiddleware(AgentMiddleware):
         state = request.state or {}
         turn = int(state.get("turn") or 0)
         facts = current_turn_facts(state.get("facts"), turn)
-        prompt = build_billing_prompt(snapshot, facts, self._timezone_name)
+        language = state.get("language") if isinstance(state, dict) else None
+        if not language:
+            # The precompiled billing agent's internal state does not carry the
+            # parent graph's ``language`` key, so derive it deterministically
+            # from the latest masked human message as well.
+            latest_human = last_human_text(getattr(request, "messages", None))
+            if latest_human and is_roman_urdu(latest_human):
+                language = "roman_urdu"
+            else:
+                language = "english"
+        prompt = build_billing_prompt(
+            snapshot, facts, self._timezone_name, language=language
+        )
         return request.override(
             system_message=SystemMessage(content=prompt),
             messages=sanitize_model_messages(list(request.messages)),
@@ -197,3 +212,81 @@ class DynamicDeskPromptMiddleware(AgentMiddleware):
 
     async def awrap_model_call(self, request: ModelRequest, handler: Any) -> ModelResponse:
         return await handler(self._with_dynamic_prompt(request))
+
+
+_ONE_MONTH_RE = re.compile(
+    r"\b(?:one|1|a|full|whole)\s+month(?:'s|s)?\b|\b(?:ek|aik|eik)\s+mahin(?:a|ay|e)\b",
+    re.IGNORECASE,
+)
+_EXPLICIT_CURRENCY_AMOUNT_RE = re.compile(
+    r"(?:pkr|rs\.?|rupees?)\s*[\d,]+|[\d,]+\s*(?:pkr|rs\.?|rupees?)",
+    re.IGNORECASE,
+)
+
+
+def is_one_month_credit_request(text: str | None) -> bool:
+    """True when the customer asks for a full-month credit without naming an amount."""
+
+    if not text:
+        return False
+    return bool(_ONE_MONTH_RE.search(text)) and not bool(
+        _EXPLICIT_CURRENCY_AMOUNT_RE.search(text)
+    )
+
+
+class MonthlyCreditAmountMiddleware(AgentMiddleware):
+    """Resolve a full-month credit request against the customer's DB monthly fee.
+
+    The model can propose an arbitrary amount for phrases like "credit one
+    month". This deterministic after-model hook rewrites only that proposed
+    ``issue_credit`` argument to the customer's recorded monthly fee before the
+    human-in-the-loop middleware snapshots the action request. Explicit amounts
+    (for example "PKR 200" or "PKR 6000") are never changed; staff approval and
+    the tool-level cap still run afterwards.
+    """
+
+    def __init__(self, repository: SukoonRepository) -> None:
+        super().__init__()
+        self._repository = repository
+
+    def after_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        messages = state.get("messages") if isinstance(state, dict) else None
+        human_text = last_human_text(messages)
+        if not is_one_month_credit_request(human_text):
+            return None
+        last_ai = next(
+            (msg for msg in reversed(messages or []) if isinstance(msg, AIMessage)),
+            None,
+        )
+        if last_ai is None or not last_ai.tool_calls:
+            return None
+        if not any(call.get("name") == "issue_credit" for call in last_ai.tool_calls):
+            return None
+        context = getattr(runtime, "context", None)
+        if not isinstance(context, DeskContext):
+            return None
+        try:
+            customer = self._repository.get_customer(context.customer_id)
+        except Exception:  # noqa: BLE001 - leave the proposal unchanged on DB error
+            return None
+        if customer is None or customer.monthly_fee <= 0:
+            return None
+
+        revised_calls: list[Any] = []
+        changed = False
+        for call in last_ai.tool_calls:
+            revised = dict(call)
+            if revised.get("name") == "issue_credit":
+                args = dict(revised.get("args") or {})
+                if args.get("amount") != customer.monthly_fee:
+                    args["amount"] = customer.monthly_fee
+                    revised["args"] = args
+                    changed = True
+            revised_calls.append(revised)
+        if not changed:
+            return None
+        updated_message = last_ai.model_copy(update={"tool_calls": revised_calls})
+        return {"messages": [updated_message]}
+
+    async def aafter_model(self, state: Any, runtime: Any) -> dict[str, Any] | None:
+        return self.after_model(state, runtime)

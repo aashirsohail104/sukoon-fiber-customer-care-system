@@ -100,6 +100,7 @@ def test_mermaid_graph_contains_expected_nodes_and_edges(make_graph):
         "check_outage",
         "check_tickets",
         "fault",
+        "outage_watch",
         "status",
         "refuse",
         "billing",
@@ -117,7 +118,8 @@ def test_mermaid_graph_contains_expected_nodes_and_edges(make_graph):
         "check_outage --> fault;",
         "check_tickets --> fault;",
         "billing --> __end__;",
-        "fault --> __end__;",
+        "fault --> outage_watch;",
+        "outage_watch --> __end__;",
         "refuse --> __end__;",
         "status --> __end__;",
     ):

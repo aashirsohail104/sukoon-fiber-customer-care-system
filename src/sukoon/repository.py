@@ -10,11 +10,13 @@ import functools
 import logging
 from collections.abc import Callable
 from contextlib import AbstractContextManager
+from datetime import datetime
 from typing import Any
 
 from . import db
 from .models import (
     TICKET_CATEGORIES,
+    CreditRecord,
     CreditResult,
     Customer,
     Outage,
@@ -162,6 +164,26 @@ SQL_INSERT_CREDIT = """
 INSERT INTO credits (ticket_id, customer_id, amount, approved_by)
 VALUES (%s, %s, %s, %s)
 RETURNING id, ticket_id, customer_id, amount, approved_by, created_at
+"""
+
+SQL_LIST_CREDITS_FOR_CUSTOMER = """
+SELECT id, ticket_id, amount, approved_by, created_at
+FROM credits
+WHERE customer_id = %s
+ORDER BY created_at DESC, id DESC
+"""
+
+SQL_COUNT_AREA_TICKETS_SINCE = """
+SELECT count(*) AS count
+FROM tickets t
+JOIN customers c ON c.id = t.customer_id
+WHERE c.area = %s AND t.created_at >= %s
+"""
+
+SQL_INSERT_OUTAGE = """
+INSERT INTO outages (area, started_at, eta, status, note)
+VALUES (%s, %s, %s, 'active', %s)
+RETURNING id, area, started_at, eta, status, note
 """
 
 SQL_COUNT_CUSTOMERS = "SELECT count(*) AS count FROM customers"
@@ -455,6 +477,66 @@ class SukoonRepository:
             raise
         except Exception as exc:  # noqa: BLE001
             self._raise_sanitized("issue_credit", exc)
+
+    # -- bill explainer / outage detection (Stretch B and D) ---------------
+
+    def list_credits_for_customer(self, customer_id: int) -> list[CreditRecord]:
+        cid = _require_positive_int(customer_id, "customer_id")
+        try:
+            with self._connection_factory() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(SQL_LIST_CREDITS_FOR_CUSTOMER, (cid,))
+                    rows = cur.fetchall() or []
+                    return [CreditRecord.model_validate(row) for row in rows]
+        except RepositoryValidationError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self._raise_sanitized("list_credits_for_customer", exc)
+
+    def count_area_tickets_since(self, area: str, since: datetime) -> int:
+        if not isinstance(area, str) or not area.strip() or len(area) > MAX_AREA_LENGTH:
+            raise RepositoryValidationError("area: invalid length")
+        if not isinstance(since, datetime):
+            raise RepositoryValidationError("since: must be a datetime")
+        try:
+            with self._connection_factory() as conn:
+                with conn.cursor() as cur:
+                    cur.execute(SQL_COUNT_AREA_TICKETS_SINCE, (area.strip(), since))
+                    row = cur.fetchone()
+                    return int(row["count"]) if row else 0
+        except RepositoryValidationError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self._raise_sanitized("count_area_tickets_since", exc)
+
+    def create_outage(
+        self,
+        area: str,
+        note: str,
+        *,
+        started_at: datetime,
+        eta: datetime | None = None,
+    ) -> Outage:
+        if not isinstance(area, str) or not area.strip() or len(area) > MAX_AREA_LENGTH:
+            raise RepositoryValidationError("area: invalid length")
+        if not isinstance(note, str) or not note.strip() or len(note) > 500:
+            raise RepositoryValidationError("note: must be 1-500 characters")
+        try:
+            with self._connection_factory() as conn:
+                with conn.transaction():
+                    with conn.cursor() as cur:
+                        cur.execute(
+                            SQL_INSERT_OUTAGE,
+                            (area.strip(), started_at, eta, note.strip()),
+                        )
+                        row = cur.fetchone()
+                        if row is None:
+                            raise RepositoryError("outage insert returned no row")
+                        return Outage.model_validate(row)
+        except (RepositoryValidationError, RepositoryError):
+            raise
+        except Exception as exc:  # noqa: BLE001
+            self._raise_sanitized("create_outage", exc)
 
     # -- diagnostics -------------------------------------------------------
 

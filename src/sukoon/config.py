@@ -44,6 +44,10 @@ class Settings(BaseSettings):
     langsmith_tracing: bool = False
     langsmith_project: str = "sukoon-fiber-customer-care-system"
 
+    # Optional separate staff approval console authentication (Stretch A)
+    staff_access_code: SecretStr | None = None
+    staff_approver_name: str = "Demo Staff Approver"
+
     # Optional demo / runtime tuning
     demo_approver_name: str = "Demo Staff Approver"
     app_timezone: str = "Asia/Karachi"
@@ -61,6 +65,31 @@ class Settings(BaseSettings):
             raise ValueError("must be a PostgreSQL connection URL")
         return SecretStr(raw)
 
+    @field_validator("staff_access_code", mode="before")
+    @classmethod
+    def _blank_staff_code_to_none(cls, value: Any) -> Any:
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator("staff_access_code")
+    @classmethod
+    def _validate_staff_code(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
+        raw = value.get_secret_value().strip()
+        if not raw:
+            return None
+        return SecretStr(raw)
+
+    @field_validator("staff_approver_name", "demo_approver_name")
+    @classmethod
+    def _validate_staff_name(cls, value: str) -> str:
+        raw = value.strip()
+        if not raw:
+            raise ValueError("must not be empty")
+        return raw
+
     @field_validator("gemini_api_key")
     @classmethod
     def _validate_gemini_key(cls, value: SecretStr) -> SecretStr:
@@ -77,14 +106,6 @@ class Settings(BaseSettings):
             raise ValueError("must not be empty")
         if any(ch.isspace() for ch in raw):
             raise ValueError("must be a single model identifier")
-        return raw
-
-    @field_validator("demo_approver_name")
-    @classmethod
-    def _validate_approver(cls, value: str) -> str:
-        raw = value.strip()
-        if not raw:
-            raise ValueError("must not be empty")
         return raw
 
     @field_validator("langsmith_project")

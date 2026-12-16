@@ -85,6 +85,36 @@ export function apiNewChat() {
   return requestJson("/api/chat/new", { method: "POST" });
 }
 
+// -- staff approval console (separate HttpOnly cookie namespace) ------------
+
+export function apiStaffLogin(accessCode) {
+  return requestJson("/api/staff/login", {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ access_code: accessCode }),
+  });
+}
+
+export function apiStaffSession() {
+  return requestJson("/api/staff/session", { method: "GET" });
+}
+
+export function apiStaffLogout() {
+  return requestJson("/api/staff/logout", { method: "POST" });
+}
+
+export function apiStaffApprovals() {
+  return requestJson("/api/staff/approvals", { method: "GET" });
+}
+
+export function apiStaffDecision(approvalId, decision) {
+  return requestJson(`/api/staff/approvals/${encodeURIComponent(approvalId)}/decision`, {
+    method: "POST",
+    headers: JSON_HEADERS,
+    body: JSON.stringify({ decision }),
+  });
+}
+
 /**
  * POST a chat message and dispatch each server-sent JSON event to onEvent.
  * Resolves when the SSE stream ends. Tool calls and internal state are never

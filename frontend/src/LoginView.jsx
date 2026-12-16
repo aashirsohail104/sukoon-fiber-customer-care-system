@@ -242,7 +242,12 @@ export default function LoginView({ health, notice, onAuthenticated }) {
               <span className={`status-dot ${health}`} aria-hidden="true" />
               {HEALTH_LABEL[health] || HEALTH_LABEL.checking}
             </span>
-            <span className="login-foot-note">Demo login · Classroom phone verification is not production authentication.</span>
+            <span className="login-foot-note">
+              Demo login · Classroom phone verification is not production authentication.{" "}
+              <a className="staff-link" href="/staff">
+                Staff console
+              </a>
+            </span>
           </div>
         </div>
       </section>

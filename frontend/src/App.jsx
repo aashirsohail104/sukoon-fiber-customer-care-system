@@ -2,9 +2,20 @@ import { useCallback, useEffect, useState } from "react";
 import { apiHealth, apiSession } from "./api.js";
 import ChatView from "./ChatView.jsx";
 import LoginView from "./LoginView.jsx";
+import StaffView from "./StaffView.jsx";
 import { BrandMark } from "./icons.jsx";
 
+function isStaffRoute() {
+  if (typeof window === "undefined") return false;
+  return window.location.pathname.replace(/\/+$/, "") === "/staff";
+}
+
 export default function App() {
+  if (isStaffRoute()) return <StaffView />;
+  return <CustomerApp />;
+}
+
+function CustomerApp() {
   const [booting, setBooting] = useState(true);
   const [customer, setCustomer] = useState(null);
   const [health, setHealth] = useState("checking");

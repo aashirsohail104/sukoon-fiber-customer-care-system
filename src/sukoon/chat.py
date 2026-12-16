@@ -88,6 +88,7 @@ class ChatStreamFilter:
         self._writing_phase_sent = False
         self._pending_sent = False
         self._saw_interrupt = False
+        self._interrupts: list[Any] = []
         self._final_parts: list[str] = []
 
     # -- public state ------------------------------------------------------
@@ -99,6 +100,10 @@ class ChatStreamFilter:
     @property
     def pending_approval(self) -> bool:
         return self._saw_interrupt
+
+    @property
+    def interrupts(self) -> list[Any]:
+        return list(self._interrupts)
 
     # -- event helpers -----------------------------------------------------
 
@@ -194,6 +199,26 @@ class ChatStreamFilter:
                 interrupt_payloads.append(value.get("__interrupt__"))
 
         if interrupt_payloads:
+            values: list[Any] = []
+            for payload in interrupt_payloads:
+                items = payload if isinstance(payload, (list, tuple)) else [payload]
+                for item in items:
+                    value = getattr(item, "value", item)
+                    values.append(value)
+            self._interrupts = values
+            is_outage_proposal = any(
+                isinstance(value, dict)
+                and value.get("type") == "outage_confirmation"
+                for value in values
+            )
+            is_credit_review = any(
+                isinstance(value, dict) and "action_requests" in value
+                for value in values
+            )
+            if is_outage_proposal and not is_credit_review:
+                # Engineer confirmation interrupt: the customer reply already
+                # streamed; do not show a credit-approval notice or drop it.
+                return events
             self._tool_call_nodes.update(DISPLAY_NODES)
             events.extend(self._interrupt_events())
             # Updates that only carry the interrupt (or a paused specialist)
@@ -256,6 +281,7 @@ async def stream_chat_turn(
     *,
     thread_id: str,
     context: DeskContext,
+    interrupt_capture: dict[str, Any] | None = None,
 ) -> AsyncIterator[dict[str, Any]]:
     """Run one chat turn on ``graph`` and yield safe SSE event dictionaries."""
 
@@ -285,6 +311,8 @@ async def stream_chat_turn(
                     yield event
         for event in stream_filter.finalize():
             yield event
+        if interrupt_capture is not None:
+            interrupt_capture["interrupts"] = stream_filter.interrupts
     except Exception as exc:  # noqa: BLE001 - safe streaming boundary
         logger.warning("chat_stream_failed error_type=%s", type(exc).__name__)
         yield {"type": "error", "message": SAFE_MODEL_ERROR}
