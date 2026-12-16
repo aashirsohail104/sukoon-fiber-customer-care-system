@@ -1,8 +1,10 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-// Development server proxies /api to the FastAPI backend on port 8000.
-// Production serves the built files from FastAPI (frontend/dist).
+// GitHub Pages base path for user/organization site
+// Change '/sukoon-fiber-customer-care-system/' to '/' if deploying to project site
+const base = process.env.GITHUB_PAGES ? "/sukoon-fiber-customer-care-system/" : "/";
+
 export default defineConfig({
   plugins: [react()],
   server: {
@@ -17,5 +19,8 @@ export default defineConfig({
   build: {
     outDir: "dist",
     emptyOutDir: true,
+    // Add asset inline limit and sourcemap settings if needed
+    assetsInlineLimit: 4096,
   },
+  base: base,
 });

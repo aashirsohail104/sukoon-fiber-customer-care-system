@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "github:deploy": "vite build && echo 'GitHub Pages deployment ready'"
   },
   "dependencies": {
     "react": "^19.3.1",
@@ -16,7 +17,5 @@
     "@vitejs/plugin-react": "^6.3.1",
     "vite": "^8.4.4"
   },
-  "optionalDependencies": {
-    "@rolldown/binding-win32-x64-msvc": "1.5.0"
-  }
+  "homepage": "https://aashirsohail104.github.io/sukoon-fiber-customer-care-system"
 }
