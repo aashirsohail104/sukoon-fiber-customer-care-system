@@ -125,7 +125,7 @@ def test_credit_approve_above_monthly_fee_records_no_row_and_no_success_claim(
     model = FakeChatModel(
         script=[
             {"route": "billing", "reason": "credit request"},
-            ai_tool_call("issue_credit", {"ticket_id": 1003, "amount": 5000}),
+            ai_tool_call("issue_credit", {"ticket_id": 1003, "amount": 5501}),
             final_reply,
         ]
     )
@@ -136,7 +136,7 @@ def test_credit_approve_above_monthly_fee_records_no_row_and_no_success_claim(
     assert conversation.login("0300-0000107") is not None
 
     reply = conversation.ask(
-        "Please issue a credit of PKR 5000 on ticket 1003.",
+        "Please issue a credit of PKR 5501 on ticket 1003.",
         lambda pending: True,
     )
 

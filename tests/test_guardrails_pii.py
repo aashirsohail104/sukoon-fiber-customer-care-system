@@ -96,7 +96,7 @@ def test_clear_status_shortcut_zero_model_calls_for_ticket_and_no_ticket(
     first_text = first["messages"][-1].content
     assert "Ticket #1001" in first_text
     assert "open" in first_text
-    assert "Internet down after evening outage" in first_text
+    assert "No internet since this morning." in first_text
 
     second = run_turn(graph, message, thread_id="web:2:status", customer_id=2)
     assert second["messages"][-1].content == "You have no unresolved tickets right now."

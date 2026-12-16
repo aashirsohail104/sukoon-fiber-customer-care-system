@@ -30,13 +30,20 @@ def test_schema_defines_five_application_tables():
 
 
 def test_schema_has_exact_partial_unique_index_one_open_ticket_per_category():
-    normalized = _norm(_schema())
+    normalized = _norm(_schema()).lower()
     assert (
-        "CREATE UNIQUE INDEX one_open_ticket_per_category "
-        "ON tickets (customer_id, category) "
-        "WHERE status <> 'resolved';"
+        "create unique index one_open_ticket_per_category "
+        "on tickets (customer_id, category) "
+        "where status <> 'resolved';"
     ) in normalized
-    assert "CREATE UNIQUE INDEX one_open_ticket_per_category ON tickets (customer_id, category) WHERE status <> 'resolved'" in normalized
+
+
+def test_schema_is_the_canonical_pdf_appendix_ddl_identity_columns():
+    normalized = _norm(_schema()).lower()
+    assert "id integer generated always as identity primary key" in normalized
+    assert "integer generated always as identity (start with 1001) primary key" in normalized
+    assert "note text not null" in normalized
+    assert "drop table" not in normalized
 
 
 def test_seed_has_all_eight_synthetic_customer_phones():
@@ -46,19 +53,40 @@ def test_seed_has_all_eight_synthetic_customer_phones():
 
 
 def test_seed_has_tickets_1001_through_1004():
-    normalized = _norm(_seed())
-    assert "INSERT INTO tickets" in normalized
-    for ticket_id in (1001, 1002, 1003, 1004):
-        assert f"({ticket_id}, " in normalized
+    normalized = _norm(_seed()).lower()
+    assert "insert into tickets" in normalized
+    # Identity-based inserts: four ticket rows with the canonical seed content.
+    assert normalized.count("(") >= 4
+    for marker in (
+        "(1, 'no_internet', 'open', 'no internet since this morning.', 1,",
+        "(4, 'slow_speed', 'in_progress', 'speed drops to 2 mbps every evening.',",
+        "(7, 'billing', 'open', 'charged twice this month.',",
+        "(8, 'no_internet', 'resolved', 'down during the exchange power failure.',",
+    ):
+        assert marker in normalized
+    # Events reference canonical ticket ids 1001..1004 and canonical kinds/notes.
+    for event_marker in (
+        "(1001, now() - interval '90 minutes', 'opened', 'opened by chat.')",
+        "(1001, now() - interval '90 minutes', 'linked_outage', 'linked to outage 1.')",
+        "(1002, now() - interval '2 days', 'opened', 'opened by chat.')",
+        "(1003, now() - interval '1 day', 'opened', 'opened by chat.')",
+        "(1004, now() - interval '3 days', 'opened', 'opened by chat.')",
+        "(1004, now() - interval '2 days', 'resolved', 'exchange power restored.')",
+    ):
+        assert event_marker in normalized
 
 
 def test_seed_has_active_gulshan_outage_and_resolved_g11_outage():
-    normalized = _norm(_seed())
-    assert "INSERT INTO outages" in normalized
-    assert "(1, 'Gulshan-e-Iqbal'," in normalized
-    assert re.search(r"\(1, 'Gulshan-e-Iqbal',.*?, 'active',", normalized)
-    assert "(2, 'G-11'," in normalized
-    assert re.search(r"\(2, 'G-11',.*?, 'resolved',", normalized)
+    normalized = _norm(_seed()).lower()
+    assert "insert into outages" in normalized
+    assert re.search(
+        r"\('gulshan-e-iqbal', now\(\) - interval '2 hours', now\(\) \+ interval '3 hours', 'active',",
+        normalized,
+    )
+    assert re.search(
+        r"\('g-11', now\(\) - interval '3 days', now\(\) - interval '2 days', 'resolved',",
+        normalized,
+    )
 
 
 def test_repository_execute_calls_never_build_sql_with_interpolation():

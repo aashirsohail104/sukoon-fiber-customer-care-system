@@ -9,15 +9,21 @@ Usage: uv run python scripts/init_db.py
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
 from sukoon import db  # noqa: E402
-from sukoon.config import ConfigError, load_database_url  # noqa: E402
+from sukoon.config import (  # noqa: E402
+    ConfigError,
+    active_database_profile,
+    load_database_url,
+)
 from sukoon.repository import SukoonRepository  # noqa: E402
 
 EXPECTED_SEED_COUNTS: dict[str, int] = {
@@ -90,11 +96,19 @@ def apply_sql_script(connection, script: str) -> int:
 
 
 def initialize_database(database_url: str, root: Path = ROOT) -> dict[str, int]:
+    """Reset the five synthetic app tables, then apply the canonical schema + seed.
+
+    The canonical appendix ``schema.sql`` contains no DROP statements, so the
+    reset helper is applied first. Checkpoint tables are never dropped.
+    """
+
+    reset_sql = (root / "sql" / "reset_app_tables.sql").read_text(encoding="utf-8")
     schema_sql = (root / "sql" / "schema.sql").read_text(encoding="utf-8")
     seed_sql = (root / "sql" / "seed.sql").read_text(encoding="utf-8")
     try:
         with db.connect(database_url) as connection:
             with connection.transaction():
+                apply_sql_script(connection, reset_sql)
                 apply_sql_script(connection, schema_sql)
                 apply_sql_script(connection, seed_sql)
     except Exception as exc:  # noqa: BLE001 - sanitized boundary
@@ -102,19 +116,54 @@ def initialize_database(database_url: str, root: Path = ROOT) -> dict[str, int]:
     return SukoonRepository.from_url(database_url).count_rows()
 
 
-def main() -> int:
+def _is_local_host(database_url: str) -> bool:
+    try:
+        host = (urlsplit(database_url).hostname or "").lower()
+    except Exception:  # noqa: BLE001
+        return False
+    return host in {"127.0.0.1", "localhost", "::1", ""}
+
+
+def _same_url(first: str, second: str | None) -> bool:
+    return bool(second) and first.strip() == second.strip()
+
+
+def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    parser = argparse.ArgumentParser(description="Apply canonical schema.sql then seed.sql")
+    parser.add_argument(
+        "--profile",
+        choices=("default", "dev", "production"),
+        default=None,
+        help="Database profile to initialize (production is refused)",
+    )
+    args = parser.parse_args(argv)
     try:
-        database_url = load_database_url()
+        profile = args.profile or active_database_profile()
+        database_url = load_database_url(profile=profile)
     except ConfigError as exc:
-        print(f"BLOCKED BY EXTERNAL CREDENTIAL: {exc}")
+        print(f"Database configuration error: {exc}")
         return 1
+
+    # Safety: never reset the Neon production branch (or any URL equal to it).
+    try:
+        production_url = load_database_url(profile="production")
+    except ConfigError:
+        production_url = None
+    if profile == "production" or _same_url(database_url, production_url):
+        print(
+            "Refusing to reset the production database. "
+            "Use the Neon dev branch or a scratch database for schema/seed resets."
+        )
+        return 1
+
     try:
         counts = initialize_database(database_url)
     except Exception as exc:  # noqa: BLE001
         print(f"Database initialization failed: {type(exc).__name__}: {exc}")
         return 1
+    print(f"Profile: {profile} ({'local' if _is_local_host(database_url) else 'remote'})")
     print("Schema + seed applied: PASS")
     for table, count in counts.items():
         print(f"  {table}: {count}")

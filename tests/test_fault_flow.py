@@ -62,13 +62,12 @@ def test_customer2_fault_creates_ticket_1005_linked_to_outage_with_one_event(
     view = repository.get_ticket_for_customer(2, 1005)
     assert view is not None
     assert view.outage_id == 1
-    assert view.latest_event_kind == "created"
-    assert "Linked to active outage 1" in (view.latest_event_note or "")
-    assert "ETA" in (view.latest_event_note or "")
+    assert view.latest_event_kind == "opened"
+    assert view.latest_event_note == "Opened by chat. Linked to outage 1."
 
     ticket_events = [event for event in repository.event_rows() if event.ticket_id == 1005]
     assert len(ticket_events) == 1
-    assert ticket_events[0].kind == "created"
+    assert ticket_events[0].kind == "opened"
 
 
 def test_customer1_fault_reuses_ticket_1001_without_new_rows(
@@ -95,7 +94,7 @@ def test_customer1_fault_reuses_ticket_1001_without_new_rows(
 
     view = repository.get_ticket_for_customer(1, 1001)
     assert view is not None
-    assert view.summary == "Internet down after evening outage in Gulshan-e-Iqbal."
+    assert view.summary == "No internet since this morning."
     assert len(repository.event_rows()) == 6
     assert all(row["id"] != 1005 for row in repository.ticket_rows())
 

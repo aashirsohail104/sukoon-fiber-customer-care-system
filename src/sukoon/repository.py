@@ -189,10 +189,11 @@ def _build_created_event_note(
     outage_id: int | None,
     outage: dict[str, Any] | None,
 ) -> str:
-    base = f"Ticket opened for {category}: {summary}"
+    """Build the first ticket_events note (customer-facing facts live in the tool reply)."""
+
+    base = "Opened by chat."
     if outage_id is not None:
-        eta_text = outage.get("eta").isoformat() if outage and outage.get("eta") else "not available"
-        base += f" Linked to active outage {outage_id} (ETA {eta_text})."
+        base += f" Linked to outage {outage_id}."
     return base
 
 
@@ -340,7 +341,7 @@ class SukoonRepository:
                                 result_outage_id,
                                 active_outage if result_outage_id == outage_id else None,
                             )
-                            cur.execute(SQL_INSERT_TICKET_EVENT, (ticket_id, "created", event_note))
+                            cur.execute(SQL_INSERT_TICKET_EVENT, (ticket_id, "opened", event_note))
                             if result_outage_id is not None and result_outage_id == outage_id and active_outage:
                                 outage_eta = active_outage["eta"]
                             else:

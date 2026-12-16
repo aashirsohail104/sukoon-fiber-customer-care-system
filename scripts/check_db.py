@@ -1,10 +1,14 @@
 """Prove Neon/PostgreSQL connectivity without printing credentials.
 
-Usage: uv run python scripts/check_db.py
+Usage:
+    uv run python scripts/check_db.py
+    uv run python scripts/check_db.py --profile dev
+    uv run python scripts/check_db.py --profile production
 """
 
 from __future__ import annotations
 
+import argparse
 import sys
 from pathlib import Path
 
@@ -13,7 +17,11 @@ if str(ROOT / "src") not in sys.path:
     sys.path.insert(0, str(ROOT / "src"))
 
 from sukoon import db  # noqa: E402
-from sukoon.config import ConfigError, load_database_url  # noqa: E402
+from sukoon.config import (  # noqa: E402
+    ConfigError,
+    active_database_profile,
+    load_database_url,
+)
 
 SQL_SERVER_INFO = "SELECT version() AS version, current_database() AS database"
 
@@ -37,13 +45,22 @@ def check_database(database_url: str) -> dict[str, str]:
         raise DatabaseCheckError(f"connection failed ({type(exc).__name__})") from None
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    parser = argparse.ArgumentParser(description="Check PostgreSQL/Neon connectivity safely")
+    parser.add_argument(
+        "--profile",
+        choices=("default", "dev", "production"),
+        default=None,
+        help="Which configured database to check (default: DATABASE_URL)",
+    )
+    args = parser.parse_args(argv)
     try:
-        database_url = load_database_url()
+        profile = args.profile or active_database_profile()
+        database_url = load_database_url(profile=profile)
     except ConfigError as exc:
-        print(f"BLOCKED BY EXTERNAL CREDENTIAL: {exc}")
+        print(f"Database configuration error: {exc}")
         return 1
     try:
         info = check_database(database_url)
@@ -52,6 +69,7 @@ def main() -> int:
         return 1
     server_version = info["version"].split(" on ")[0]
     print("PostgreSQL connectivity: PASS")
+    print(f"Profile: {profile}")
     print(f"Server: {server_version}")
     print(f"Database: {info['database']}")
     return 0

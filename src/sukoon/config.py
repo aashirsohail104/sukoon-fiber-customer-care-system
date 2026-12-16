@@ -6,6 +6,7 @@ messages or logs. Environment variable values must never be printed.
 
 from __future__ import annotations
 
+import os
 from enum import Enum
 from functools import lru_cache
 from pathlib import Path
@@ -129,7 +130,14 @@ class Settings(BaseSettings):
 
 
 class DatabaseSettings(BaseSettings):
-    """Minimal settings for database-only scripts (no Gemini key required)."""
+    """Database connection settings with explicit Neon branch separation.
+
+    ``DATABASE_URL`` is the active working database (local fallback or dev).
+    ``NEON_DEV_DATABASE_URL`` points at the Neon ``dev`` branch and
+    ``NEON_PRODUCTION_DATABASE_URL`` points at the Neon ``production`` branch.
+    The app itself only ever reads ``DATABASE_URL``; scripts select a profile
+    explicitly so production is never accidentally used for class/dev work.
+    """
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -138,12 +146,46 @@ class DatabaseSettings(BaseSettings):
         case_sensitive=False,
     )
 
-    database_url: SecretStr
+    database_url: SecretStr | None = None
+    neon_dev_database_url: SecretStr | None = None
+    neon_production_database_url: SecretStr | None = None
 
-    @field_validator("database_url")
+    @field_validator(
+        "database_url",
+        "neon_dev_database_url",
+        "neon_production_database_url",
+        mode="before",
+    )
     @classmethod
-    def _validate_db_url(cls, value: SecretStr) -> SecretStr:
+    def _blank_to_none(cls, value: Any) -> Any:
+        if value is None:
+            return None
+        if isinstance(value, str) and not value.strip():
+            return None
+        return value
+
+    @field_validator(
+        "database_url", "neon_dev_database_url", "neon_production_database_url"
+    )
+    @classmethod
+    def _validate_db_url(cls, value: SecretStr | None) -> SecretStr | None:
+        if value is None:
+            return None
         return Settings._validate_database_url(value)
+
+
+DATABASE_PROFILES = ("default", "dev", "production")
+
+
+def active_database_profile(default: str = "default") -> str:
+    """Return the configured database profile name (never a secret)."""
+
+    raw = (os.environ.get("DATABASE_PROFILE") or default or "default").strip().lower()
+    if raw not in DATABASE_PROFILES:
+        raise ConfigError(
+            "Invalid configuration: DATABASE_PROFILE: must be default, dev, or production"
+        )
+    return raw
 
 
 class GeminiSettings(BaseSettings):
@@ -193,8 +235,18 @@ def load_database_url(
     database_url: str | None = None,
     *,
     env_file: str | Path | None = ".env",
+    profile: str | None = None,
 ) -> str:
-    """Load only ``DATABASE_URL`` for schema/count scripts and report safe errors."""
+    """Load a PostgreSQL URL for the selected profile and report safe errors.
+
+    * ``default`` (app): requires ``DATABASE_URL``.
+    * ``dev``: uses ``NEON_DEV_DATABASE_URL`` when set, otherwise
+      ``DATABASE_URL`` (so class work never falls through to production).
+    * ``production``: requires ``NEON_PRODUCTION_DATABASE_URL`` and never
+      falls back to any dev/local URL.
+
+    No secret value is ever included in an error message.
+    """
 
     if database_url is not None:
         try:
@@ -202,9 +254,43 @@ def load_database_url(
         except ValueError as exc:
             raise ConfigError(f"Invalid configuration: DATABASE_URL: {exc}") from None
     try:
-        return DatabaseSettings(_env_file=env_file).database_url.get_secret_value()  # type: ignore[call-arg]
+        settings = DatabaseSettings(_env_file=env_file)  # type: ignore[call-arg]
+        selected = (profile or active_database_profile()).strip().lower()
+    except ConfigError:
+        raise
     except ValidationError as exc:
         raise ConfigError(_format_validation_error(exc)) from None
+    if selected not in DATABASE_PROFILES:
+        raise ConfigError(
+            "Invalid configuration: DATABASE_PROFILE: must be default, dev, or production"
+        )
+
+    def _value(secret: SecretStr | None) -> str | None:
+        if secret is None:
+            return None
+        raw = secret.get_secret_value().strip()
+        return raw or None
+
+    default_url = _value(settings.database_url)
+    dev_url = _value(settings.neon_dev_database_url)
+    prod_url = _value(settings.neon_production_database_url)
+
+    if selected == "production":
+        chosen, variable = prod_url, "NEON_PRODUCTION_DATABASE_URL"
+    elif selected == "dev":
+        if dev_url is not None:
+            chosen, variable = dev_url, "NEON_DEV_DATABASE_URL"
+        else:
+            chosen, variable = default_url, "DATABASE_URL"
+    else:
+        chosen, variable = default_url, "DATABASE_URL"
+
+    if not chosen:
+        raise ConfigError(
+            f"Missing required setting: {variable}. "
+            f"Add {variable} to .env (copy .env.example) and try again."
+        )
+    return chosen
 
 
 def _format_validation_error(exc: ValidationError) -> str:

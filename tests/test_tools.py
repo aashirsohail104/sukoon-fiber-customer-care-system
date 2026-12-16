@@ -46,8 +46,8 @@ def test_get_ticket_status_impl_enforces_ticket_ownership(repository):
     assert "Ticket #1001" in owned
     assert "open" in owned
     assert "no_internet" in owned
-    assert "Internet down after evening outage in Gulshan-e-Iqbal." in owned
-    assert "outage_linked" in owned
+    assert "No internet since this morning." in owned
+    assert "linked_outage" in owned
 
 
 def test_check_outage_impl_uses_registered_area_even_when_model_passes_other_area(
@@ -78,10 +78,20 @@ def test_issue_credit_impl_rejects_non_positive_amount(repository):
 
 
 def test_issue_credit_impl_rejects_amount_above_monthly_fee(repository):
-    result = issue_credit_impl(repository, 7, 1003, 3001, "Ops Lead Zara")
+    # Canonical seed: customer 7 (Hamza Qureshi, Fiber 50 Mbps) pays PKR 5,500.
+    assert repository.get_customer(7).monthly_fee == 5500
+    result = issue_credit_impl(repository, 7, 1003, 5501, "Ops Lead Zara")
     assert "exceeds the monthly fee cap" in result
     assert "No credit was issued." in result
     assert repository.credit_rows() == []
+
+
+def test_issue_credit_impl_allows_exactly_one_month_fee(repository):
+    result = issue_credit_impl(repository, 7, 1003, 5500, "Ops Lead Zara")
+    assert "Credit of PKR 5,500 has been issued on ticket #1003" in result
+    rows = repository.credit_rows()
+    assert len(rows) == 1
+    assert rows[0]["amount"] == 5500
 
 
 def test_issue_credit_impl_rejects_missing_approver(repository):

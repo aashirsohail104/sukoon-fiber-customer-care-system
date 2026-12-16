@@ -182,8 +182,23 @@ FAULT_OR_BILLING_WORD_REGEX = re.compile(
 )
 
 
+# "billing complaint" / "billing ticket" names the ticket type in a status
+# question; it is not a new billing request. Strip only that noun phrase when
+# deciding whether the message is purely a status inquiry.
+_STATUS_TOPIC_PHRASE_REGEX = re.compile(
+    r"\b(?:billing|service|internet)\s+(?:complaints?|tickets?)\b",
+    re.IGNORECASE,
+)
+
+
 def is_clear_status_request(text: str) -> bool:
-    """Return True for unambiguous ticket/complaint status questions only."""
+    """Return True for unambiguous ticket/complaint status questions only.
+
+    Example: "Any update on my billing complaint?" is a pure status question
+    and is answered by the deterministic ``status`` node (ticket 1003 for
+    customer 7). Real billing actions ("I was charged twice", "please credit
+    one month") still contain billing words and go through LLM triage.
+    """
 
     if not isinstance(text, str):
         return False
@@ -194,6 +209,7 @@ def is_clear_status_request(text: str) -> bool:
         return False
     if not STATUS_INTENT_REGEX.search(cleaned):
         return False
-    if FAULT_OR_BILLING_WORD_REGEX.search(cleaned):
+    remainder = _STATUS_TOPIC_PHRASE_REGEX.sub(" ", cleaned)
+    if FAULT_OR_BILLING_WORD_REGEX.search(remainder):
         return False
     return True

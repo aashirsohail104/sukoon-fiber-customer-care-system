@@ -312,14 +312,14 @@ class FakeRepository:
         self._customers: dict[int, Customer] = {
             c.id: c
             for c in [
-                Customer(id=1, name="Ayesha Khan", phone="0300-0000101", cnic="42101-0000001-1", email="ayesha.khan@example.com", area="Gulshan-e-Iqbal", plan="Sukoon Home 25", monthly_fee=2500),
-                Customer(id=2, name="Bilal Ahmed", phone="0300-0000102", cnic="42101-0000002-2", email="bilal.ahmed@example.com", area="Gulshan-e-Iqbal", plan="Sukoon Home 50", monthly_fee=3500),
-                Customer(id=3, name="Sana Malik", phone="0300-0000103", cnic="42101-0000003-3", email="sana.malik@example.com", area="DHA Phase 5", plan="Sukoon Home 25", monthly_fee=2500),
-                Customer(id=4, name="Hamza Sheikh", phone="0300-0000104", cnic="42101-0000004-4", email="hamza.sheikh@example.com", area="Johar Town", plan="Sukoon Home 50", monthly_fee=3500),
-                Customer(id=5, name="Zainab Fatima", phone="0300-0000105", cnic="42101-0000005-5", email="zainab.fatima@example.com", area="F-11", plan="Sukoon Basic 15", monthly_fee=1800),
-                Customer(id=6, name="Usman Tariq", phone="0300-0000106", cnic="42101-0000006-6", email="usman.tariq@example.com", area="G-11", plan="Sukoon Home 25", monthly_fee=2500),
-                Customer(id=7, name="Maryam Siddiqui", phone="0300-0000107", cnic="42101-0000007-7", email="maryam.siddiqui@example.com", area="Clifton", plan="Sukoon Home 30", monthly_fee=3000),
-                Customer(id=8, name="Ali Raza", phone="0300-0000108", cnic="42101-0000008-8", email="ali.raza@example.com", area="G-11", plan="Sukoon Basic 15", monthly_fee=1800),
+                Customer(id=1, name="Ahmed Raza", phone="0300-0000101", cnic="42101-0000001-1", email="ahmed@example.com", area="Gulshan-e-Iqbal", plan="Fiber 20 Mbps", monthly_fee=3500),
+                Customer(id=2, name="Ayesha Siddiqui", phone="0300-0000102", cnic="42101-0000002-2", email="ayesha@example.com", area="Gulshan-e-Iqbal", plan="Fiber 50 Mbps", monthly_fee=5500),
+                Customer(id=3, name="Danish Hussain", phone="0300-0000103", cnic="42101-0000003-3", email="danish@example.com", area="Gulshan-e-Iqbal", plan="Fiber 20 Mbps", monthly_fee=3500),
+                Customer(id=4, name="Fatima Malik", phone="0300-0000104", cnic="35202-0000004-4", email="fatima@example.com", area="Johar Town", plan="Fiber 50 Mbps", monthly_fee=5500),
+                Customer(id=5, name="Usman Tariq", phone="0300-0000105", cnic="35202-0000005-5", email="usman@example.com", area="Johar Town", plan="Fiber 100 Mbps", monthly_fee=8500),
+                Customer(id=6, name="Sana Iqbal", phone="0300-0000106", cnic="35202-0000006-6", email="sana@example.com", area="Johar Town", plan="Fiber 20 Mbps", monthly_fee=3500),
+                Customer(id=7, name="Hamza Qureshi", phone="0300-0000107", cnic="61101-0000007-7", email="hamza@example.com", area="G-11", plan="Fiber 50 Mbps", monthly_fee=5500),
+                Customer(id=8, name="Zainab Abbasi", phone="0300-0000108", cnic="61101-0000008-8", email="zainab@example.com", area="G-11", plan="Fiber 50 Mbps", monthly_fee=5500),
             ]
         }
         self._outages: dict[int, Outage] = {
@@ -329,30 +329,30 @@ class FakeRepository:
                 started_at=now - timedelta(hours=2),
                 eta=now + timedelta(hours=3),
                 status="active",
-                note="Fiber cut in Gulshan-e-Iqbal; crews are on site.",
+                note="Fibre cut on the main road. Repair crew on site.",
             ),
             2: Outage(
                 id=2,
                 area="G-11",
-                started_at=now - timedelta(days=2),
-                eta=now - timedelta(days=2) + timedelta(hours=4),
+                started_at=now - timedelta(days=3),
+                eta=now - timedelta(days=2),
                 status="resolved",
-                note="Resolved fiber fault in G-11.",
+                note="Power failure at the exchange.",
             ),
         }
         self._tickets: dict[int, dict[str, Any]] = {
-            1001: self._ticket(1001, 1, "no_internet", "open", "high", "Internet down after evening outage in Gulshan-e-Iqbal.", 1, now - timedelta(minutes=90), now - timedelta(minutes=70)),
-            1002: self._ticket(1002, 4, "slow_speed", "in_progress", "normal", "Speeds drop sharply in the evening on Wi-Fi.", None, now - timedelta(days=1), now - timedelta(hours=20)),
-            1003: self._ticket(1003, 7, "billing", "escalated", "normal", "Overcharged on monthly bill and requested a review.", None, now - timedelta(days=3), now - timedelta(days=2)),
-            1004: self._ticket(1004, 6, "no_internet", "resolved", "normal", "Internet outage in G-11.", 2, now - timedelta(days=2, hours=1), now - timedelta(days=1, hours=22)),
+            1001: self._ticket(1001, 1, "no_internet", "open", "normal", "No internet since this morning.", 1, now - timedelta(minutes=90), now - timedelta(minutes=90)),
+            1002: self._ticket(1002, 4, "slow_speed", "in_progress", "normal", "Speed drops to 2 Mbps every evening.", None, now - timedelta(days=2), now - timedelta(days=1)),
+            1003: self._ticket(1003, 7, "billing", "open", "normal", "Charged twice this month.", None, now - timedelta(days=1), now - timedelta(days=1)),
+            1004: self._ticket(1004, 8, "no_internet", "resolved", "normal", "Down during the exchange power failure.", 2, now - timedelta(days=3), now - timedelta(days=2)),
         }
         self._events: dict[int, TicketEvent] = {
-            1: TicketEvent(id=1, ticket_id=1001, at=now - timedelta(minutes=90), kind="created", note="Ticket opened for no_internet: Internet down after evening outage in Gulshan-e-Iqbal."),
-            2: TicketEvent(id=2, ticket_id=1001, at=now - timedelta(minutes=70), kind="outage_linked", note="Linked to active outage 1 in Gulshan-e-Iqbal. Crews dispatched; ETA shared with customer."),
-            3: TicketEvent(id=3, ticket_id=1002, at=now - timedelta(hours=22), kind="diagnostic", note="Line check completed; speed profile under review by the field team."),
-            4: TicketEvent(id=4, ticket_id=1002, at=now - timedelta(hours=20), kind="in_progress", note="Technician review scheduled; customer asked to monitor evening speeds."),
-            5: TicketEvent(id=5, ticket_id=1003, at=now - timedelta(days=2), kind="escalated", note="Billing review escalated to the accounts team for manual adjustment."),
-            6: TicketEvent(id=6, ticket_id=1004, at=now - timedelta(days=1, hours=23), kind="resolved", note="Outage 2 resolved; internet service restored and confirmed."),
+            1: TicketEvent(id=1, ticket_id=1001, at=now - timedelta(minutes=90), kind="opened", note="Opened by chat."),
+            2: TicketEvent(id=2, ticket_id=1001, at=now - timedelta(minutes=90), kind="linked_outage", note="Linked to outage 1."),
+            3: TicketEvent(id=3, ticket_id=1002, at=now - timedelta(days=2), kind="opened", note="Opened by chat."),
+            4: TicketEvent(id=4, ticket_id=1003, at=now - timedelta(days=1), kind="opened", note="Opened by chat."),
+            5: TicketEvent(id=5, ticket_id=1004, at=now - timedelta(days=3), kind="opened", note="Opened by chat."),
+            6: TicketEvent(id=6, ticket_id=1004, at=now - timedelta(days=2), kind="resolved", note="Exchange power restored."),
         }
         self._credits: dict[int, dict[str, Any]] = {}
         self._next_ticket_id = 1005
@@ -529,12 +529,11 @@ class FakeRepository:
             )
             event_id = self._next_event_id
             self._next_event_id += 1
-            note = f"Ticket opened for {category}: {cleaned}"
-            if outage_id is not None and active_outage is not None:
-                eta_text = format_datetime(active_outage.eta, self.timezone_name) or "not available"
-                note += f" Linked to active outage {outage_id} (ETA {eta_text})."
+            note = "Opened by chat."
+            if outage_id is not None:
+                note += f" Linked to outage {outage_id}."
             self._events[event_id] = TicketEvent(
-                id=event_id, ticket_id=ticket_id, at=now, kind="created", note=note
+                id=event_id, ticket_id=ticket_id, at=now, kind="opened", note=note
             )
             return TicketOpenResult(
                 ticket_id=ticket_id,

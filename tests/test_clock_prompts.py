@@ -46,8 +46,8 @@ def test_visit_availability_unavailable_at_0859_and_2100_karachi():
 def test_snapshot_has_account_and_visit_context_without_pii(repository, clock):
     snapshot = build_customer_snapshot(repository, 1, clock, "Asia/Karachi")
     assert snapshot.context_available is True
-    assert snapshot.name == "Ayesha Khan"
-    assert snapshot.plan == "Sukoon Home 25"
+    assert snapshot.name == "Ahmed Raza"
+    assert snapshot.plan == "Fiber 20 Mbps"
     assert snapshot.area == "Gulshan-e-Iqbal"
     assert "Active outage in Gulshan-e-Iqbal" in snapshot.active_outage_text
     assert snapshot.visit_available_today is True
@@ -55,13 +55,13 @@ def test_snapshot_has_account_and_visit_context_without_pii(repository, clock):
 
     rendered = snapshot.render_lines()
     assert "CURRENT CUSTOMER CONTEXT" in rendered
-    assert "Ayesha Khan" in rendered
-    assert "Sukoon Home 25" in rendered
+    assert "Ahmed Raza" in rendered
+    assert "Fiber 20 Mbps" in rendered
     assert "Gulshan-e-Iqbal" in rendered
     assert "Active outage" in rendered
     assert "Technician visit availability" in rendered
     # Never expose PII from the customer record.
-    for private_value in ("42101-0000001-1", "ayesha.khan@example.com", "0300-0000101"):
+    for private_value in ("42101-0000001-1", "ahmed@example.com", "0300-0000101"):
         assert private_value not in rendered
     for label in ("CNIC", "Email", "Phone"):
         # The only allowed mention is the explicit "never ask for or reveal CNIC, email, or phone" rule.
@@ -91,14 +91,14 @@ def test_fault_prompt_renders_snapshot_and_current_facts(repository, clock):
     ]
     prompt = build_fault_prompt(snapshot, facts, "Asia/Karachi")
     assert "CURRENT CUSTOMER CONTEXT" in prompt
-    assert "Ayesha Khan" in prompt
-    assert "Sukoon Home 25" in prompt
+    assert "Ahmed Raza" in prompt
+    assert "Fiber 20 Mbps" in prompt
     assert "Gulshan-e-Iqbal" in prompt
     assert "Outage marker AAA-111." in prompt
     assert "Ticket marker BBB-222." in prompt
     assert snapshot.visit_text in prompt
     assert "42101-0000001-1" not in prompt
-    assert "ayesha.khan@example.com" not in prompt
+    assert "ahmed@example.com" not in prompt
     assert "0300-0000101" not in prompt
 
 
@@ -109,12 +109,12 @@ def test_billing_prompt_renders_snapshot_and_current_facts(repository, clock):
     ]
     prompt = build_billing_prompt(snapshot, facts, "Asia/Karachi")
     assert "CURRENT CUSTOMER CONTEXT" in prompt
-    assert "Maryam Siddiqui" in prompt
-    assert "Sukoon Home 30" in prompt
-    assert "Clifton" in prompt
+    assert "Hamza Qureshi" in prompt
+    assert "Fiber 50 Mbps" in prompt
+    assert "G-11" in prompt
     assert "Billing ticket marker CCC-333." in prompt
-    assert "42101-0000007-7" not in prompt
-    assert "maryam.siddiqui@example.com" not in prompt
+    assert "61101-0000007-7" not in prompt
+    assert "hamza@example.com" not in prompt
     assert "0300-0000107" not in prompt
 
 
@@ -122,11 +122,11 @@ def test_triage_prompt_uses_snapshot_without_pii(repository, clock):
     snapshot = build_customer_snapshot(repository, 2, clock, "Asia/Karachi")
     prompt = build_triage_prompt(snapshot)
     assert "Triage" in prompt or "triage" in prompt
-    assert "Bilal Ahmed" in prompt
-    assert "Sukoon Home 50" in prompt
+    assert "Ayesha Siddiqui" in prompt
+    assert "Fiber 50 Mbps" in prompt
     assert "Gulshan-e-Iqbal" in prompt
     assert "42101-0000002-2" not in prompt
-    assert "bilal.ahmed@example.com" not in prompt
+    assert "ayesha@example.com" not in prompt
     assert "0300-0000102" not in prompt
 
 
@@ -151,9 +151,9 @@ def test_dynamic_billing_prompt_injects_fresh_snapshot_before_every_model_call(
     assert first["messages"][-1].content == "First billing reply."
     first_system = model.calls[0][0].content
     assert "CURRENT CUSTOMER CONTEXT" in first_system
-    assert "Maryam Siddiqui" in first_system
-    assert "Sukoon Home 30" in first_system
-    assert "Clifton" in first_system
+    assert "Hamza Qureshi" in first_system
+    assert "Fiber 50 Mbps" in first_system
+    assert "G-11" in first_system
 
     # Synthetic DB change in the in-memory repository between model calls.
     repository._customers[7] = repository._customers[7].model_copy(
@@ -171,5 +171,5 @@ def test_dynamic_billing_prompt_injects_fresh_snapshot_before_every_model_call(
     assert "Maryam Siddiqui Updated" in second_system
     assert "Sukoon Ultra 100" in second_system
     assert "DHA Phase 8" in second_system
-    assert "Sukoon Home 30" not in second_system
-    assert "Clifton" not in second_system
+    assert "Fiber 50 Mbps" not in second_system
+    assert "G-11" not in second_system

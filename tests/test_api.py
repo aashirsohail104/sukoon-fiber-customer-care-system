@@ -62,8 +62,8 @@ def test_login_valid_phone_returns_customer_and_httponly_cookie(repository):
     body = response.json()
     assert body["authenticated"] is True
     assert body["customer"]["id"] == 2
-    assert body["customer"]["name"] == "Bilal Ahmed"
-    assert "Bilal Ahmed" in body["greeting"]
+    assert body["customer"]["name"] == "Ayesha Siddiqui"
+    assert "Ayesha Siddiqui" in body["greeting"]
     set_cookie = response.headers.get("set-cookie", "")
     lowered = set_cookie.lower()
     assert "sukoon_session=" in set_cookie
@@ -88,7 +88,7 @@ def test_auth_session_requires_and_accepts_cookie(repository):
     body = present.json()
     assert body["authenticated"] is True
     assert body["customer"]["id"] == 2
-    assert body["customer"]["name"] == "Bilal Ahmed"
+    assert body["customer"]["name"] == "Ayesha Siddiqui"
 
 
 def test_chat_without_cookie_returns_401(repository):

@@ -1,41 +1,44 @@
--- Sukoon Fiber Customer Care System — synthetic demo seed data
--- Idempotent for local reset: clears only the five application tables.
--- Expected counts: customers 8, outages 2, tickets 4, ticket_events 6, credits 0.
-
-TRUNCATE TABLE credits, ticket_events, tickets, outages, customers RESTART IDENTITY CASCADE;
-
-INSERT INTO customers (id, name, phone, cnic, email, area, plan, monthly_fee) VALUES
-    (1, 'Ayesha Khan',     '0300-0000101', '42101-0000001-1', 'ayesha.khan@example.com',     'Gulshan-e-Iqbal', 'Sukoon Home 25',  2500),
-    (2, 'Bilal Ahmed',     '0300-0000102', '42101-0000002-2', 'bilal.ahmed@example.com',     'Gulshan-e-Iqbal', 'Sukoon Home 50',  3500),
-    (3, 'Sana Malik',      '0300-0000103', '42101-0000003-3', 'sana.malik@example.com',      'DHA Phase 5',     'Sukoon Home 25',  2500),
-    (4, 'Hamza Sheikh',    '0300-0000104', '42101-0000004-4', 'hamza.sheikh@example.com',    'Johar Town',      'Sukoon Home 50',  3500),
-    (5, 'Zainab Fatima',   '0300-0000105', '42101-0000005-5', 'zainab.fatima@example.com',   'F-11',            'Sukoon Basic 15', 1800),
-    (6, 'Usman Tariq',     '0300-0000106', '42101-0000006-6', 'usman.tariq@example.com',     'G-11',            'Sukoon Home 25',  2500),
-    (7, 'Maryam Siddiqui', '0300-0000107', '42101-0000007-7', 'maryam.siddiqui@example.com', 'Clifton',         'Sukoon Home 30',  3000),
-    (8, 'Ali Raza',        '0300-0000108', '42101-0000008-8', 'ali.raza@example.com',        'G-11',            'Sukoon Basic 15', 1800);
-
-INSERT INTO outages (id, area, started_at, eta, status, note) VALUES
-    (1, 'Gulshan-e-Iqbal', now() - interval '2 hours', now() + interval '3 hours', 'active',
-        'Fiber cut in Gulshan-e-Iqbal; crews are on site.'),
-    (2, 'G-11', now() - interval '2 days', now() - interval '2 days' + interval '4 hours', 'resolved',
-        'Resolved fiber fault in G-11.');
-
-INSERT INTO tickets (id, customer_id, category, status, priority, summary, outage_id, created_at, updated_at) VALUES
-    (1001, 1, 'no_internet', 'open',        'high',   'Internet down after evening outage in Gulshan-e-Iqbal.', 1, now() - interval '90 minutes', now() - interval '70 minutes'),
-    (1002, 4, 'slow_speed',  'in_progress', 'normal', 'Speeds drop sharply in the evening on Wi-Fi.',          NULL, now() - interval '1 day',      now() - interval '20 hours'),
-    (1003, 7, 'billing',     'escalated',   'normal', 'Overcharged on monthly bill and requested a review.',   NULL, now() - interval '3 days',     now() - interval '2 days'),
-    (1004, 6, 'no_internet', 'resolved',    'normal', 'Internet outage in G-11.',                               2, now() - interval '2 days 1 hour', now() - interval '1 day 22 hours');
-
-INSERT INTO ticket_events (id, ticket_id, at, kind, note) VALUES
-    (1, 1001, now() - interval '90 minutes', 'created',       'Ticket opened for no_internet: Internet down after evening outage in Gulshan-e-Iqbal.'),
-    (2, 1001, now() - interval '70 minutes', 'outage_linked', 'Linked to active outage 1 in Gulshan-e-Iqbal. Crews dispatched; ETA shared with customer.'),
-    (3, 1002, now() - interval '22 hours',   'diagnostic',    'Line check completed; speed profile under review by the field team.'),
-    (4, 1002, now() - interval '20 hours',   'in_progress',   'Technician review scheduled; customer asked to monitor evening speeds.'),
-    (5, 1003, now() - interval '2 days',     'escalated',     'Billing review escalated to the accounts team for manual adjustment.'),
-    (6, 1004, now() - interval '1 day 23 hours', 'resolved',  'Outage 2 resolved; internet service restored and confirmed.');
-
--- Advance identity sequences past the explicit seed IDs.
-SELECT setval(pg_get_serial_sequence('customers', 'id'), (SELECT max(id) FROM customers));
-SELECT setval(pg_get_serial_sequence('outages', 'id'), (SELECT max(id) FROM outages));
-SELECT setval(pg_get_serial_sequence('tickets', 'id'), (SELECT max(id) FROM tickets));
-SELECT setval(pg_get_serial_sequence('ticket_events', 'id'), (SELECT max(id) FROM ticket_events));
+-- Complaint Desk: sample data. Every person, number and company is made up.
+-- Times are relative to now(), so the outage ETA is always in the future.
+insert into customers
+  (name, phone, cnic, email, area, plan, monthly_fee)
+values
+  ('Ahmed Raza', '0300-0000101', '42101-0000001-1', 'ahmed@example.com',
+   'Gulshan-e-Iqbal', 'Fiber 20 Mbps', 3500),
+  ('Ayesha Siddiqui', '0300-0000102', '42101-0000002-2', 'ayesha@example.com',
+   'Gulshan-e-Iqbal', 'Fiber 50 Mbps', 5500),
+  ('Danish Hussain', '0300-0000103', '42101-0000003-3', 'danish@example.com',
+   'Gulshan-e-Iqbal', 'Fiber 20 Mbps', 3500),
+  ('Fatima Malik', '0300-0000104', '35202-0000004-4', 'fatima@example.com',
+   'Johar Town', 'Fiber 50 Mbps', 5500),
+  ('Usman Tariq', '0300-0000105', '35202-0000005-5', 'usman@example.com',
+   'Johar Town', 'Fiber 100 Mbps', 8500),
+  ('Sana Iqbal', '0300-0000106', '35202-0000006-6', 'sana@example.com',
+   'Johar Town', 'Fiber 20 Mbps', 3500),
+  ('Hamza Qureshi', '0300-0000107', '61101-0000007-7', 'hamza@example.com',
+   'G-11', 'Fiber 50 Mbps', 5500),
+  ('Zainab Abbasi', '0300-0000108', '61101-0000008-8', 'zainab@example.com',
+   'G-11', 'Fiber 50 Mbps', 5500);
+insert into outages (area, started_at, eta, status, note) values
+  ('Gulshan-e-Iqbal', now() - interval '2 hours', now() + interval '3 hours',
+   'active', 'Fibre cut on the main road. Repair crew on site.'),
+  ('G-11', now() - interval '3 days', now() - interval '2 days',
+   'resolved', 'Power failure at the exchange.');
+insert into tickets
+  (customer_id, category, status, summary, outage_id, created_at, updated_at)
+values
+  (1, 'no_internet', 'open', 'No internet since this morning.', 1,
+   now() - interval '90 minutes', now() - interval '90 minutes'),
+  (4, 'slow_speed', 'in_progress', 'Speed drops to 2 Mbps every evening.',
+   null, now() - interval '2 days', now() - interval '1 day'),
+  (7, 'billing', 'open', 'Charged twice this month.', null,
+   now() - interval '1 day', now() - interval '1 day'),
+  (8, 'no_internet', 'resolved', 'Down during the exchange power failure.',
+   2, now() - interval '3 days', now() - interval '2 days');
+insert into ticket_events (ticket_id, at, kind, note) values
+  (1001, now() - interval '90 minutes', 'opened', 'Opened by chat.'),
+  (1001, now() - interval '90 minutes', 'linked_outage', 'Linked to outage 1.'),
+  (1002, now() - interval '2 days', 'opened', 'Opened by chat.'),
+  (1003, now() - interval '1 day', 'opened', 'Opened by chat.'),
+  (1004, now() - interval '3 days', 'opened', 'Opened by chat.'),
+  (1004, now() - interval '2 days', 'resolved', 'Exchange power restored.');
