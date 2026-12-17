@@ -214,6 +214,60 @@ async def test_model_exception_yields_safe_model_error_and_done(make_graph):
     assert "RuntimeError" not in serialized
 
 
+async def test_interrupt_capture_survives_error_after_interrupt_event():
+    """A stream cut off after the pending notice still exposes the interrupt.
+
+    The staff console registers credit proposals from ``interrupt_capture``;
+    an error raised by the graph right after the interrupt must not lose it.
+    """
+
+    interrupt_value = {
+        "action_requests": [
+            {
+                "name": "issue_credit",
+                "args": {"ticket_id": 1003, "amount": 5500},
+                "description": "Review this proposed bill credit.",
+            }
+        ],
+        "review_configs": [{"description": "Review this proposed bill credit."}],
+    }
+
+    class _Interrupt:
+        def __init__(self, value):
+            self.value = value
+
+    class _InterruptThenFailGraph:
+        async def astream(self, *args, **kwargs):
+            yield "updates", {"__interrupt__": [_Interrupt(interrupt_value)]}
+            raise RuntimeError("stream dropped after interrupt")
+
+    capture: dict = {}
+    events: list[dict] = []
+    async for event in stream_chat_turn(
+        _InterruptThenFailGraph(),
+        "I have been charged twice. Please credit one month.",
+        thread_id="web:7:interrupt-then-error",
+        context=DeskContext(customer_id=7, channel="web"),
+        interrupt_capture=capture,
+    ):
+        events.append(event)
+
+    pending = [event for event in events if event["type"] == "pending_approval"]
+    assert len(pending) == 1
+    assert capture.get("interrupts") == [interrupt_value]
+    done = events[-1]
+    assert done["type"] == "done"
+    assert done["pending_approval"] is True
+    assert done["error"] is True
+
+    from sukoon.staff import pending_actions_from_interrupts
+
+    actions = pending_actions_from_interrupts(capture["interrupts"])
+    assert len(actions) == 1
+    assert actions[0]["tool_name"] == "issue_credit"
+    assert actions[0]["args"] == {"ticket_id": 1003, "amount": 5500}
+
+
 def test_chat_stream_filter_maps_limit_diagnostic_to_safe_model_error():
     stream_filter = ChatStreamFilter()
     events = stream_filter.process_updates(

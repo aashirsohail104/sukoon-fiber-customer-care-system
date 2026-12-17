@@ -307,7 +307,13 @@ async def stream_chat_turn(
                 for event in stream_filter.process_messages(chunk, metadata):
                     yield event
             elif mode == "updates":
-                for event in stream_filter.process_updates(payload):
+                events = stream_filter.process_updates(payload)
+                # Capture interrupts as soon as they are observed so callers can
+                # register pending approvals before yielding the notice to the
+                # client (the stream may be cut off right after that event).
+                if interrupt_capture is not None and stream_filter.interrupts:
+                    interrupt_capture["interrupts"] = stream_filter.interrupts
+                for event in events:
                     yield event
         for event in stream_filter.finalize():
             yield event
@@ -315,6 +321,8 @@ async def stream_chat_turn(
             interrupt_capture["interrupts"] = stream_filter.interrupts
     except Exception as exc:  # noqa: BLE001 - safe streaming boundary
         logger.warning("chat_stream_failed error_type=%s", type(exc).__name__)
+        if interrupt_capture is not None and stream_filter.interrupts:
+            interrupt_capture["interrupts"] = stream_filter.interrupts
         yield {"type": "error", "message": SAFE_MODEL_ERROR}
         yield {
             "type": "done",

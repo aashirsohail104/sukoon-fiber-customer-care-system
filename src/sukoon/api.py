@@ -16,6 +16,7 @@ Security model
 from __future__ import annotations
 
 import asyncio
+import functools
 import json
 import logging
 import secrets
@@ -35,7 +36,7 @@ from langgraph.types import Command
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 from typing import Literal
 
-from . import __version__
+from . import __version__, db
 from .auth import UNKNOWN_PHONE_MESSAGE, authenticate_phone, greeting_for, make_thread_id
 from .chat import PENDING_APPROVAL_MESSAGE, stream_chat_turn
 from .checkpointer import open_async_checkpointer
@@ -56,8 +57,11 @@ from .staff import (
     STAFF_INVALID_CODE_MESSAGE,
     STAFF_NOT_CONFIGURED_MESSAGE,
     ApprovalStore,
+    DbApprovalStore,
+    DbStaffSessionStore,
     StaffSessionStore,
     StaffUser,
+    ensure_web_state_schema,
     verify_staff_code,
 )
 
@@ -162,12 +166,142 @@ class SessionStore:
         self._sessions[token] = fresh
         return fresh
 
+    def set_pending(self, token: str, pending: bool) -> None:
+        current = self._sessions.get(token)
+        if current is not None:
+            current.pending_approval = pending
+
     def clear_pending_for_thread(self, thread_id: str) -> None:
         """Allow a paused web conversation to continue after a staff decision."""
 
         for session in self._sessions.values():
             if session.thread_id == thread_id:
                 session.pending_approval = False
+
+
+class DbSessionStore:
+    """PostgreSQL-backed opaque-token sessions shared across serverless instances."""
+
+    def __init__(self, connection_factory: Any) -> None:
+        self._connection_factory = connection_factory
+
+    def create(self, customer: Customer) -> WebSession:
+        session_id = uuid.uuid4().hex
+        token = secrets.token_urlsafe(32)
+        session = WebSession(
+            token=token,
+            customer_id=customer.id,
+            customer_name=customer.name,
+            area=customer.area,
+            plan=customer.plan,
+            session_id=session_id,
+            thread_id=make_thread_id("web", customer.id, session_id),
+        )
+        with self._connection_factory() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    INSERT INTO app_sessions
+                        (token, customer_id, customer_name, area, plan,
+                         session_id, thread_id, pending_approval)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, false)
+                    """,
+                    (
+                        session.token,
+                        session.customer_id,
+                        session.customer_name,
+                        session.area,
+                        session.plan,
+                        session.session_id,
+                        session.thread_id,
+                    ),
+                )
+            conn.commit()
+        return session
+
+    def get(self, token: str | None) -> WebSession | None:
+        if not token:
+            return None
+        with self._connection_factory() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    """
+                    SELECT token, customer_id, customer_name, area, plan,
+                           session_id, thread_id, pending_approval
+                    FROM app_sessions
+                    WHERE token = %s
+                    """,
+                    (token,),
+                )
+                row = cur.fetchone()
+        if not row:
+            return None
+        return WebSession(
+            token=row["token"],
+            customer_id=row["customer_id"],
+            customer_name=row["customer_name"],
+            area=row["area"],
+            plan=row["plan"],
+            session_id=row["session_id"],
+            thread_id=row["thread_id"],
+            pending_approval=bool(row["pending_approval"]),
+        )
+
+    def delete(self, token: str | None) -> None:
+        if not token:
+            return
+        with self._connection_factory() as conn:
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM app_sessions WHERE token = %s", (token,))
+            conn.commit()
+
+    def reset(self, token: str) -> WebSession | None:
+        """Start a fresh conversation thread for the same verified customer."""
+
+        current = self.get(token)
+        if current is None:
+            return None
+        session_id = uuid.uuid4().hex
+        thread_id = make_thread_id("web", current.customer_id, session_id)
+        with self._connection_factory() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE app_sessions "
+                    "SET session_id = %s, thread_id = %s, pending_approval = false "
+                    "WHERE token = %s",
+                    (session_id, thread_id, token),
+                )
+            conn.commit()
+        return WebSession(
+            token=token,
+            customer_id=current.customer_id,
+            customer_name=current.customer_name,
+            area=current.area,
+            plan=current.plan,
+            session_id=session_id,
+            thread_id=thread_id,
+        )
+
+    def set_pending(self, token: str, pending: bool) -> None:
+        with self._connection_factory() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE app_sessions SET pending_approval = %s WHERE token = %s",
+                    (pending, token),
+                )
+            conn.commit()
+
+    def clear_pending_for_thread(self, thread_id: str) -> None:
+        """Allow a paused web conversation to continue after a staff decision."""
+
+        with self._connection_factory() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    "UPDATE app_sessions SET pending_approval = false "
+                    "WHERE thread_id = %s",
+                    (thread_id,),
+                )
+            conn.commit()
 
 
 # ---------------------------------------------------------------------------
@@ -345,11 +479,11 @@ def create_app(
 
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
-        app.state.sessions = SessionStore()
-        app.state.staff_sessions = StaffSessionStore()
-        app.state.approvals = ApprovalStore()
         app.state.approval_lock = asyncio.Lock()
         if injected_mode:
+            app.state.sessions = SessionStore()
+            app.state.staff_sessions = StaffSessionStore()
+            app.state.approvals = ApprovalStore()
             app.state.repository = repository
             app.state.staff_access_code = (
                 staff_access_code.strip() if staff_access_code and staff_access_code.strip() else None
@@ -386,6 +520,20 @@ def create_app(
         )
         app.state.staff_approver_name = settings.staff_approver_name
         app.state.repository = SukoonRepository.from_url(database_url)
+        # Serverless instances do not share process memory: keep sessions and
+        # pending approvals in PostgreSQL so every instance sees the same state.
+        connection_factory = functools.partial(db.connect, database_url)
+        try:
+            await asyncio.to_thread(ensure_web_state_schema, connection_factory)
+        except Exception as exc:  # noqa: BLE001 - sanitized startup boundary
+            logger.error(
+                "api_startup_failed reason=web_state_schema error_type=%s",
+                type(exc).__name__,
+            )
+            raise
+        app.state.sessions = DbSessionStore(connection_factory)
+        app.state.staff_sessions = DbStaffSessionStore(connection_factory)
+        app.state.approvals = DbApprovalStore(connection_factory)
         async with open_async_checkpointer(database_url) as saver:
             app.state.graph = build_graph(
                 app.state.repository,
@@ -491,7 +639,7 @@ def create_app(
         session: WebSession = Depends(require_session),
     ) -> StreamingResponse:
         graph = request.app.state.graph
-        sessions: SessionStore = request.app.state.sessions
+        sessions = request.app.state.sessions
 
         async def event_stream() -> AsyncIterator[str]:
             async with session.lock:
@@ -501,6 +649,14 @@ def create_app(
                     yield _sse({"type": "done", "message": "", "pending_approval": False, "error": True})
                     return
                 if live.pending_approval:
+                    # Confirm against the shared approval store: a staff
+                    # decision may have been recorded by another serverless
+                    # instance, which cannot clear this process's cached flag.
+                    approvals = request.app.state.approvals
+                    if not approvals.has_pending_for_thread(live.thread_id):
+                        live.pending_approval = False
+                        sessions.set_pending(live.token, False)
+                if live.pending_approval:
                     # The thread is paused at a human-approval interrupt. Web
                     # customers cannot approve credits; direct them to staff
                     # and do not invoke the paused graph with new input.
@@ -509,6 +665,23 @@ def create_app(
                     return
                 context = DeskContext(customer_id=live.customer_id, channel="web")
                 capture: dict[str, Any] = {}
+                registered_pending = False
+
+                def _register_pending() -> bool:
+                    actions = request.app.state.approvals.register_from_interrupts(
+                        thread_id=live.thread_id,
+                        customer_id=live.customer_id,
+                        customer_name=live.customer_name,
+                        interrupts=capture.get("interrupts"),
+                    )
+                    if actions:
+                        logger.info(
+                            "credit_approval_pending approval_ids=%s",
+                            ",".join(item.id for item in actions),
+                        )
+                        return True
+                    return False
+
                 async for event in stream_chat_turn(
                     graph,
                     payload.message,
@@ -518,17 +691,28 @@ def create_app(
                 ):
                     if event.get("type") == "pending_approval":
                         live.pending_approval = True
-                    if event.get("type") == "done" and live.pending_approval:
-                        actions = request.app.state.approvals.register_from_interrupts(
-                            thread_id=live.thread_id,
-                            customer_id=live.customer_id,
-                            customer_name=live.customer_name,
-                            interrupts=capture.get("interrupts"),
-                        )
-                        if actions:
-                            logger.info(
-                                "credit_approval_pending approval_ids=%s",
-                                ",".join(item.id for item in actions),
+                        sessions.set_pending(live.token, True)
+                        # Register before the notice reaches the client so the
+                        # request is visible to staff even if the stream is cut
+                        # off right after this event.
+                        try:
+                            registered_pending = _register_pending()
+                        except Exception as exc:  # noqa: BLE001 - safe boundary
+                            logger.warning(
+                                "credit_approval_register_failed error_type=%s",
+                                type(exc).__name__,
+                            )
+                    elif (
+                        event.get("type") == "done"
+                        and live.pending_approval
+                        and not registered_pending
+                    ):
+                        try:
+                            registered_pending = _register_pending()
+                        except Exception as exc:  # noqa: BLE001 - safe boundary
+                            logger.warning(
+                                "credit_approval_register_failed error_type=%s",
+                                type(exc).__name__,
                             )
                     yield _sse(event)
 
@@ -576,7 +760,7 @@ def create_app(
         request: Request,
         staff: StaffUser = Depends(require_staff),
     ) -> StaffApprovalsResponse:
-        store: ApprovalStore = request.app.state.approvals
+        store = request.app.state.approvals
         return StaffApprovalsResponse(
             pending=[StaffApprovalPublic(**item.public()) for item in store.list_pending()],
             recent=[StaffApprovalPublic(**item.public()) for item in store.list_recent()],
@@ -592,7 +776,7 @@ def create_app(
         request: Request,
         staff: StaffUser = Depends(require_staff),
     ) -> StaffApprovalPublic:
-        store: ApprovalStore = request.app.state.approvals
+        store = request.app.state.approvals
         async with request.app.state.approval_lock:
             item = store.get(approval_id)
             if item is None:
@@ -627,20 +811,25 @@ def create_app(
                 still_pending = bool((result or {}).get("__interrupt__"))
             except Exception as exc:  # noqa: BLE001 - safe boundary
                 logger.warning("staff_resume_failed error_type=%s", type(exc).__name__)
-                item.status = "error"
-                item.decided_by = staff.name
-                item.decided_at = datetime.now(timezone.utc).isoformat()
-                item.result_message = SAFE_BUSY
+                store.update_decision(
+                    approval_id,
+                    status="error",
+                    decided_by=staff.name,
+                    decided_at=datetime.now(timezone.utc).isoformat(),
+                    result_message=SAFE_BUSY,
+                )
                 raise HTTPException(status_code=503, detail=SAFE_BUSY) from None
-            item.decided_by = staff.name
-            item.decided_at = datetime.now(timezone.utc).isoformat()
-            item.result_message = result_message
+            decided_at = datetime.now(timezone.utc).isoformat()
             if still_pending:
                 # A new tool request appeared after resuming: keep it pending
                 # for a separate explicit staff decision.
-                item.status = "pending"
-                item.decided_by = None
-                item.decided_at = None
+                store.update_decision(
+                    approval_id,
+                    status="pending",
+                    decided_by=None,
+                    decided_at=None,
+                    result_message=result_message,
+                )
                 store.register_from_interrupts(
                     thread_id=item.thread_id,
                     customer_id=item.customer_id,
@@ -648,10 +837,17 @@ def create_app(
                     interrupts=(result or {}).get("__interrupt__"),
                 )
             else:
-                item.status = "approved" if payload.decision == "approve" else "rejected"
+                store.update_decision(
+                    approval_id,
+                    status="approved" if payload.decision == "approve" else "rejected",
+                    decided_by=staff.name,
+                    decided_at=decided_at,
+                    result_message=result_message,
+                )
                 request.app.state.sessions.clear_pending_for_thread(item.thread_id)
-            logger.info("staff_decision recorded status=%s", item.status)
-            return StaffApprovalPublic(**item.public())
+            updated = store.get(approval_id) or item
+            logger.info("staff_decision recorded status=%s", updated.status)
+            return StaffApprovalPublic(**updated.public())
 
     @app.exception_handler(ConfigError)
     async def _config_error_handler(request: Request, exc: ConfigError) -> JSONResponse:
