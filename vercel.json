@@ -3,7 +3,13 @@
   "services": {
     "frontend": {
       "root": "frontend",
-      "framework": "vite"
+      "framework": "vite",
+      "rewrites": [
+        {
+          "source": "/staff",
+          "destination": "/index.html"
+        }
+      ]
     },
     "backend": {
       "root": ".",
