@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from "react";
-import { ApiError, apiLogout, apiNewChat, streamChat } from "./api.js";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { ApiError, apiChatRequests, apiLogout, apiNewChat, streamChat } from "./api.js";
 import {
   AlertIcon,
   ArrowRightIcon,
   BrandMark,
+  CheckIcon,
   ClockIcon,
   LockIcon,
   LogoutIcon,
@@ -15,6 +16,10 @@ import {
   TicketIcon,
   WifiOffIcon,
 } from "./icons.jsx";
+
+const PENDING_APPROVAL_TEXT =
+  "Your credit request has been sent to a Sukoon Fiber staff member for approval. " +
+  "No credit has been issued yet: a staff member must approve it before any credit is recorded.";
 
 const PHASE_LABELS = {
   understanding: "Understanding your request",
@@ -116,6 +121,77 @@ function MessageRow({ message }) {
   );
 }
 
+function formatDecisionTime(value) {
+  if (!value) return "";
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleString(undefined, {
+    month: "short",
+    day: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function RequestRow({ request }) {
+  if (request.status === "pending") {
+    return (
+      <div className="message-row assistant">
+        <AssistantAvatar />
+        <div className="pending-card" role="status">
+          <div className="pending-head">
+            <span className="pending-icon" aria-hidden="true">
+              <ClockIcon size={17} />
+            </span>
+            <span>Staff approval required</span>
+          </div>
+          <p>{PENDING_APPROVAL_TEXT}</p>
+          <p className="pending-foot">No credit is recorded until a staff member approves it.</p>
+        </div>
+      </div>
+    );
+  }
+
+  const rejected = request.status === "rejected";
+  const failed = request.status === "error";
+  const approved = request.status === "approved";
+  const label = rejected
+    ? "Credit request rejected"
+    : approved
+      ? "Credit request approved"
+      : "Credit request update";
+  const fallback = rejected
+    ? "A staff member rejected this credit request. No credit was issued."
+    : approved
+      ? "Your credit request was approved by a staff member."
+      : "Your credit request could not be completed. No credit was issued.";
+  const detail = request.result_message || fallback;
+  const foot = [];
+  if (rejected || failed) foot.push("No credit was recorded.");
+  if (request.decided_by) foot.push(`Reviewed by ${request.decided_by}.`);
+  const decidedTime = formatDecisionTime(request.decided_at);
+  if (decidedTime) foot.push(decidedTime);
+
+  return (
+    <div className="message-row assistant">
+      <AssistantAvatar />
+      <div
+        className={`pending-card request-decision ${rejected || failed ? "request-rejected" : approved ? "request-approved" : ""}`}
+        role="status"
+      >
+        <div className="pending-head">
+          <span className="pending-icon" aria-hidden="true">
+            {rejected || failed ? <AlertIcon size={17} /> : <CheckIcon size={17} />}
+          </span>
+          <span>{label}</span>
+        </div>
+        <p>{detail}</p>
+        {foot.length ? <p className="pending-foot">{foot.join(" ")}</p> : null}
+      </div>
+    </div>
+  );
+}
+
 function Welcome({ firstName, disabled, onSend }) {
   return (
     <section className="welcome" aria-labelledby="welcome-title">
@@ -188,6 +264,7 @@ export default function ChatView({ customer, health, onSignedOut, onSessionExpir
   const [busy, setBusy] = useState(false);
   const [streaming, setStreaming] = useState(null);
   const [pendingApproval, setPendingApproval] = useState(false);
+  const [requests, setRequests] = useState([]);
   const [resetting, setResetting] = useState(false);
   const [banner, setBanner] = useState("");
 
@@ -198,12 +275,40 @@ export default function ChatView({ customer, health, onSignedOut, onSessionExpir
   const firstName = customer.name.trim().split(/\s+/)[0] || customer.name;
   const initials = initialsFor(customer.name);
   const canSend = !busy && !pendingApproval && input.trim().length > 0;
+  const historyRequests = requests.filter(
+    (item) => !item.in_current_session && item.status !== "pending",
+  );
+  const sessionRequests = requests.filter((item) => item.in_current_session);
+
+  const syncRequests = useCallback(async () => {
+    try {
+      const data = await apiChatRequests();
+      const list = Array.isArray(data?.requests) ? data.requests : [];
+      setRequests(list);
+      setPendingApproval(
+        list.some((item) => item.status === "pending" && item.in_current_session),
+      );
+    } catch (err) {
+      if (err instanceof ApiError && err.status === 401) {
+        onSessionExpired();
+      }
+    }
+  }, [onSessionExpired]);
 
   useEffect(() => {
     return () => {
       abortRef.current?.abort();
     };
   }, []);
+
+  // Keep the customer's own request status in sync with staff decisions. Polls
+  // pause while a chat turn is streaming and resume as soon as it ends.
+  useEffect(() => {
+    if (busy) return undefined;
+    syncRequests();
+    const timer = window.setInterval(syncRequests, 5000);
+    return () => window.clearInterval(timer);
+  }, [busy, syncRequests]);
 
   // Auto-grow the composer up to a comfortable height.
   useEffect(() => {
@@ -219,7 +324,7 @@ export default function ChatView({ customer, health, onSignedOut, onSessionExpir
     if (!el) return;
     const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
     el.scrollTo({ top: el.scrollHeight, behavior: reduce ? "auto" : "smooth" });
-  }, [messages.length]);
+  }, [messages.length, requests.length]);
 
   // Follow streamed text when the reader is already near the bottom.
   useEffect(() => {
@@ -281,17 +386,8 @@ export default function ChatView({ customer, health, onSignedOut, onSessionExpir
 
       const donePending = Boolean(doneEvent && doneEvent.pending_approval);
       if (pendingText || donePending) {
-        setMessages((previous) => [
-          ...previous,
-          {
-            id: nextMessageId(),
-            role: "pending",
-            text:
-              pendingText ||
-              "Your credit request has been sent to a Sukoon Fiber staff member for approval. No credit has been issued yet.",
-          },
-        ]);
         setPendingApproval(true);
+        syncRequests();
       } else {
         const finalText = String((doneEvent && doneEvent.message) || accumulated || "").trim();
         setMessages((previous) => [
@@ -352,8 +448,10 @@ export default function ChatView({ customer, health, onSignedOut, onSessionExpir
       await apiNewChat();
       setMessages([]);
       setPendingApproval(false);
+      setRequests([]);
       setStreaming(null);
       setInput("");
+      syncRequests();
       window.setTimeout(() => textareaRef.current?.focus(), 0);
     } catch (err) {
       if (err instanceof ApiError && err.status === 401) {
@@ -540,8 +638,16 @@ export default function ChatView({ customer, health, onSignedOut, onSessionExpir
               <Welcome firstName={firstName} disabled={busy} onSend={send} />
             ) : null}
 
+            {historyRequests.map((request) => (
+              <RequestRow key={request.id} request={request} />
+            ))}
+
             {messages.map((message) => (
               <MessageRow key={message.id} message={message} />
+            ))}
+
+            {sessionRequests.map((request) => (
+              <RequestRow key={request.id} request={request} />
             ))}
 
             {streaming ? (

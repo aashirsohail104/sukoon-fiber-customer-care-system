@@ -86,6 +86,15 @@ STAFF_COOKIE_NAME = "sukoon_staff_session"
 COOKIE_MAX_AGE_SECONDS = 60 * 60 *12
 STAFF_COOKIE_MAX_AGE_SECONDS = 60 * 60 * 8
 MAX_MESSAGE_LENGTH = 4000
+
+# Synthetic demo slots shown on the login screen. Names are never hardcoded
+# here: they are looked up from the customers table so the login cards always
+# match the account that actually opens.
+DEMO_ACCOUNT_SPECS: tuple[tuple[str, str], ...] = (
+    ("0300-0000101", "Open no-internet ticket #1001"),
+    ("0300-0000102", "Gulshan outage · new-ticket demo"),
+    ("0300-0000107", "Billing ticket #1003 · credit approval"),
+)
 AUTH_REQUIRED_MESSAGE = "Please verify your registered phone number to start chatting."
 SESSION_ENDED_MESSAGE = "Your session has ended. Please verify your phone number again."
 FRONTEND_DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
@@ -307,6 +316,40 @@ class DbSessionStore:
 # ---------------------------------------------------------------------------
 # Request / response schemas
 # ---------------------------------------------------------------------------
+
+
+class DemoAccountPublic(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    phone: str
+    name: str | None = None
+    note: str = ""
+
+
+class DemoAccountsResponse(BaseModel):
+    accounts: list[DemoAccountPublic] = Field(default_factory=list)
+
+
+class CustomerRequestPublic(BaseModel):
+    """Customer-safe view of one of the signed-in customer's own requests."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    tool_name: str
+    ticket_id: int | None = None
+    amount: int | None = None
+    description: str = ""
+    created_at: str
+    status: str
+    decided_by: str | None = None
+    decided_at: str | None = None
+    result_message: str | None = None
+    in_current_session: bool = False
+
+
+class CustomerRequestsResponse(BaseModel):
+    requests: list[CustomerRequestPublic] = Field(default_factory=list)
 
 
 class LoginRequest(BaseModel):
@@ -583,6 +626,28 @@ def create_app(
     def health() -> HealthResponse:
         return HealthResponse()
 
+    @app.get("/api/demo/accounts", response_model=DemoAccountsResponse)
+    def demo_accounts(request: Request) -> DemoAccountsResponse:
+        """Demo login slots enriched with the current names from the database."""
+
+        accounts: list[DemoAccountPublic] = []
+        for phone, note in DEMO_ACCOUNT_SPECS:
+            try:
+                customer = authenticate_phone(_repository(request), phone)
+            except Exception as exc:  # noqa: BLE001 - safe boundary
+                logger.warning(
+                    "demo_accounts_lookup_failed error_type=%s", type(exc).__name__
+                )
+                raise HTTPException(status_code=503, detail=SAFE_BUSY) from None
+            accounts.append(
+                DemoAccountPublic(
+                    phone=phone,
+                    name=customer.name if customer is not None else None,
+                    note=note,
+                )
+            )
+        return DemoAccountsResponse(accounts=accounts)
+
     # -- authentication -----------------------------------------------------
 
     @app.post("/api/auth/login", response_model=LoginResponse)
@@ -631,6 +696,34 @@ def create_app(
             if fresh is None:
                 raise HTTPException(status_code=401, detail=SESSION_ENDED_MESSAGE)
         return ChatNewResponse()
+
+    @app.get("/api/chat/requests", response_model=CustomerRequestsResponse)
+    def chat_requests(
+        request: Request,
+        session: WebSession = Depends(require_session),
+    ) -> CustomerRequestsResponse:
+        """Return only the signed-in customer's own credit requests and decisions."""
+
+        store = request.app.state.approvals
+        items = store.list_for_customer(session.customer_id)
+        return CustomerRequestsResponse(
+            requests=[
+                CustomerRequestPublic(
+                    id=item.id,
+                    tool_name=item.tool_name,
+                    ticket_id=item.args.get("ticket_id"),
+                    amount=item.args.get("amount"),
+                    description=item.description,
+                    created_at=item.created_at,
+                    status=item.status,
+                    decided_by=item.decided_by,
+                    decided_at=item.decided_at,
+                    result_message=item.result_message,
+                    in_current_session=item.thread_id == session.thread_id,
+                )
+                for item in items
+            ]
+        )
 
     @app.post("/api/chat")
     async def chat(

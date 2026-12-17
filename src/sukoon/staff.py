@@ -189,6 +189,13 @@ class ApprovalStore:
         decided.sort(key=lambda item: item.decided_at or item.created_at, reverse=True)
         return decided[:limit]
 
+    def list_for_customer(
+        self, customer_id: int, limit: int = 20
+    ) -> list[PendingCreditApproval]:
+        own = [item for item in self._items.values() if item.customer_id == customer_id]
+        own.sort(key=lambda item: (item.created_at, item.id), reverse=True)
+        return own[:limit]
+
     def has_pending_for_thread(self, thread_id: str) -> bool:
         return any(
             item.thread_id == thread_id and item.status == "pending"
@@ -461,6 +468,20 @@ class DbApprovalStore:
                     "WHERE status <> 'pending' "
                     "ORDER BY COALESCE(decided_at, created_at) DESC, id DESC LIMIT %s",
                     (limit,),
+                )
+                rows = cur.fetchall()
+        return [_row_to_approval(row) for row in rows]
+
+    def list_for_customer(
+        self, customer_id: int, limit: int = 20
+    ) -> list[PendingCreditApproval]:
+        with self._connection_factory() as conn:
+            with conn.cursor() as cur:
+                cur.execute(
+                    f"SELECT {_APPROVAL_COLUMNS} FROM credit_approvals "
+                    "WHERE customer_id = %s "
+                    "ORDER BY created_at DESC, id DESC LIMIT %s",
+                    (customer_id, limit),
                 )
                 rows = cur.fetchall()
         return [_row_to_approval(row) for row in rows]

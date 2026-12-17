@@ -518,6 +518,10 @@ button {
   color: var(--text-3);
 }
 
+.demo-state {
+  margin-top: 10px;
+}
+
 .login-form .login-error {
   margin-top: 12px;
 }
@@ -1189,6 +1193,44 @@ button {
   font-size: 12px;
   line-height: 1.5;
   color: rgba(244, 231, 210, 0.72);
+}
+
+.pending-card.request-rejected {
+  border-color: rgba(255, 105, 97, 0.26);
+  background: rgba(255, 105, 97, 0.07);
+  color: #ffe1dd;
+}
+
+.pending-card.request-rejected .pending-head {
+  color: #ff9d96;
+}
+
+.pending-card.request-rejected .pending-icon {
+  background: rgba(255, 105, 97, 0.13);
+  color: #ff9d96;
+}
+
+.pending-card.request-rejected .pending-foot {
+  color: rgba(255, 225, 221, 0.72);
+}
+
+.pending-card.request-approved {
+  border-color: rgba(48, 209, 88, 0.24);
+  background: rgba(48, 209, 88, 0.06);
+  color: #dcf7e3;
+}
+
+.pending-card.request-approved .pending-head {
+  color: #7de397;
+}
+
+.pending-card.request-approved .pending-icon {
+  background: rgba(48, 209, 88, 0.12);
+  color: #7de397;
+}
+
+.pending-card.request-approved .pending-foot {
+  color: rgba(220, 247, 227, 0.72);
 }
 
 .streaming-bubble {

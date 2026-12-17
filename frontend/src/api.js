@@ -65,6 +65,10 @@ export function apiHealth(signal) {
   return requestJson("/api/health", { method: "GET", signal });
 }
 
+export function apiDemoAccounts() {
+  return requestJson("/api/demo/accounts", { method: "GET" });
+}
+
 export function apiLogin(phone) {
   return requestJson("/api/auth/login", {
     method: "POST",
@@ -83,6 +87,10 @@ export function apiLogout() {
 
 export function apiNewChat() {
   return requestJson("/api/chat/new", { method: "POST" });
+}
+
+export function apiChatRequests() {
+  return requestJson("/api/chat/requests", { method: "GET" });
 }
 
 // -- staff approval console (separate HttpOnly cookie namespace) ------------

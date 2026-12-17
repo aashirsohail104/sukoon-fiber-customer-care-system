@@ -1,5 +1,5 @@
-import { useRef, useState } from "react";
-import { ApiError, apiLogin } from "./api.js";
+import { useEffect, useRef, useState } from "react";
+import { ApiError, apiDemoAccounts, apiLogin } from "./api.js";
 import {
   AlertIcon,
   ArrowRightIcon,
@@ -10,12 +10,6 @@ import {
   ShieldCheckIcon,
   TicketIcon,
 } from "./icons.jsx";
-
-const DEMO_ACCOUNTS = [
-  { phone: "0300-0000101", name: "Ayesha Khan", note: "Open no-internet ticket #1001" },
-  { phone: "0300-0000102", name: "Bilal Ahmed", note: "Gulshan outage · new-ticket demo" },
-  { phone: "0300-0000107", name: "Maryam Siddiqui", note: "Billing ticket #1003 · credit approval" },
-];
 
 const HEALTH_LABEL = {
   online: "Service online",
@@ -38,7 +32,25 @@ export default function LoginView({ health, notice, onAuthenticated }) {
   const [phone, setPhone] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
+  const [demoAccounts, setDemoAccounts] = useState([]);
+  const [demoState, setDemoState] = useState("loading");
   const inputRef = useRef(null);
+
+  useEffect(() => {
+    let alive = true;
+    apiDemoAccounts()
+      .then((data) => {
+        if (!alive) return;
+        setDemoAccounts(Array.isArray(data?.accounts) ? data.accounts : []);
+        setDemoState("ready");
+      })
+      .catch(() => {
+        if (alive) setDemoState("error");
+      });
+    return () => {
+      alive = false;
+    };
+  }, []);
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -215,26 +227,40 @@ export default function LoginView({ health, notice, onAuthenticated }) {
               <span>Tap to fill the field</span>
             </div>
             <div className="demo-list">
-              {DEMO_ACCOUNTS.map((account) => (
-                <button
-                  key={account.phone}
-                  type="button"
-                  className="demo-account"
-                  onClick={() => useDemo(account)}
-                  aria-label={`Use demo account ${account.name}, ${account.phone}, ${account.note}`}
-                  disabled={submitting}
-                >
-                  <span className="avatar avatar-sm" aria-hidden="true">
-                    {initialsFor(account.name)}
-                  </span>
-                  <span className="demo-account-text">
-                    <strong>{account.name}</strong>
-                    <span>{account.note}</span>
-                  </span>
-                  <span className="demo-phone">{account.phone}</span>
-                </button>
-              ))}
+              {demoAccounts.map((account) => {
+                const displayName = account.name || account.phone;
+                return (
+                  <button
+                    key={account.phone}
+                    type="button"
+                    className="demo-account"
+                    onClick={() => useDemo(account)}
+                    aria-label={`Use demo account ${displayName}, ${account.phone}, ${account.note}`}
+                    disabled={submitting}
+                  >
+                    <span className="avatar avatar-sm" aria-hidden="true">
+                      {initialsFor(displayName)}
+                    </span>
+                    <span className="demo-account-text">
+                      <strong>{displayName}</strong>
+                      <span>{account.note}</span>
+                    </span>
+                    <span className="demo-phone">{account.phone}</span>
+                  </button>
+                );
+              })}
             </div>
+            {demoState === "loading" ? (
+              <p className="field-hint demo-state" role="status">
+                Loading demo accounts…
+              </p>
+            ) : null}
+            {demoState === "error" ? (
+              <p className="field-hint demo-state" role="status">
+                Demo account names are unavailable right now. You can still type a phone
+                number above.
+              </p>
+            ) : null}
           </div>
 
           <div className="login-foot">
