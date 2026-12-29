@@ -914,13 +914,14 @@ def create_app(
                 raise HTTPException(status_code=503, detail=SAFE_BUSY) from None
             decided_at = datetime.now(timezone.utc).isoformat()
             if still_pending:
-                # A new tool request appeared after resuming: keep it pending
-                # for a separate explicit staff decision.
+                # A new tool request appeared after resuming. Record this
+                # staff decision on the current item, then register any new
+                # interrupt as a separate pending approval for the same thread.
                 store.update_decision(
                     approval_id,
-                    status="pending",
-                    decided_by=None,
-                    decided_at=None,
+                    status="approved" if payload.decision == "approve" else "rejected",
+                    decided_by=staff.name,
+                    decided_at=decided_at,
                     result_message=result_message,
                 )
                 store.register_from_interrupts(
@@ -929,6 +930,7 @@ def create_app(
                     customer_name=item.customer_name,
                     interrupts=(result or {}).get("__interrupt__"),
                 )
+                # A new pending approval exists, so the customer keeps waiting.
             else:
                 store.update_decision(
                     approval_id,
